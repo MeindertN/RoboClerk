@@ -4,10 +4,14 @@ using RoboClerk.ContentCreators;
 using RoboClerk.Core;
 using RoboClerk.Core.ASCIIDOCSupport;
 using RoboClerk.Core.Configuration;
+using RoboClerk.Core.DocxSupport;
+using DocumentFormat.OpenXml.Wordprocessing;
 using System;
 using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -66,7 +70,8 @@ namespace RoboClerk.Tests
             var doc = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "documentAbbreviation", "documentTemplate");
             
             byte[] imageBytes = Encoding.UTF8.GetBytes("fake image data");
-            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(imageBytes));
+            webResources.DownloadImageAsync("https://kroki.io/plantuml/png", "@startuml\nA->B\n@enduml", Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(imageBytes));
 
             var result = obj.GetContent(tag, doc);
             
@@ -96,7 +101,8 @@ namespace RoboClerk.Tests
 
             var doc = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "documentAbbreviation", "documentTemplate");
             
-            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<byte[]>(new Exception("Network error")));
+            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromException<byte[]>(new Exception("Network error")));
 
             var result = obj.GetContent(tag, doc);
             
@@ -133,7 +139,8 @@ namespace RoboClerk.Tests
             var doc = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "documentAbbreviation", "documentTemplate");
             
             byte[] imageBytes = Encoding.UTF8.GetBytes("fake image data");
-            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(imageBytes));
+            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(imageBytes));
 
             var result = obj.GetContent(tag, doc);
             
@@ -172,6 +179,89 @@ namespace RoboClerk.Tests
         {
             var obj = new KrokiDiagram(dataSources, traceAnalysis, config, fs, webResources);
             Assert.That(obj.GetMetadata(), Is.SameAs(KrokiDiagram.StaticMetadata));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "9999aaf5-afb4-4b0f-b503-1a997797b063",
+            Purpose = "Refreshing a Word diagram uses its original source after the tag contains rendered HTML",
+            PostCondition = "The same PlantUML text is submitted on both refreshes")]
+        [Test]
+        public void RefreshWordDiagramUsesOriginalSource()
+        {
+            const string source = "@startuml\nA->B\n@enduml";
+            const string endpoint = "https://kroki.io/plantuml/png";
+            var control = new SdtBlock(
+                new SdtProperties(new Tag { Val = "Web:KrokiDiagram()" }),
+                new SdtContentBlock(new Paragraph(new Run(new Text(source)))));
+            var tag = new RoboClerkDocxTag(control);
+            var creator = new KrokiDiagram(dataSources, traceAnalysis, config, fs, webResources);
+            var doc = new DocumentConfig("id", "id", "Title", "Title", "template.docx");
+            config.OutputFormat.Returns("DOCX");
+            webResources.DownloadImageAsync(endpoint, source, Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(Encoding.UTF8.GetBytes("fake image data")));
+
+            tag.Contents = creator.GetContent(tag, doc);
+            tag.UpdateTagDefinition("Web:KrokiDiagram(caption=Updated caption)");
+            var refreshed = creator.GetContent(tag, doc);
+
+            Assert.That(tag.Contents, Does.Contain("data:image/png;base64,"));
+            Assert.That(refreshed, Does.Contain("<figcaption>Updated caption</figcaption>"));
+            _ = webResources.Received(2).DownloadImageAsync(endpoint, source, Arg.Any<CancellationToken>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "38f6140c-38f1-4526-bbfe-06c8858aec46",
+            Purpose = "Word diagrams with a saved payload can refresh after the rendered image is saved",
+            PostCondition = "The saved source is submitted and the image or caption is not submitted as diagram text")]
+        [Test]
+        public void RefreshSavedWordDiagramUsesPayload()
+        {
+            const string source = "@startuml\nA->B\n@enduml";
+            const string endpoint = "https://kroki.io/plantuml/png";
+            var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(source));
+            var control = new SdtBlock(
+                new SdtProperties(new Tag { Val = $"Web:KrokiDiagram(payload={payload})" }),
+                new SdtContentBlock(new Paragraph(new Run(new Drawing(), new Text("Caption")))));
+            var tag = new RoboClerkDocxTag(control);
+            var creator = new KrokiDiagram(dataSources, traceAnalysis, config, fs, webResources);
+            var doc = new DocumentConfig("id", "id", "Title", "Title", "template.docx");
+            config.OutputFormat.Returns("DOCX");
+            webResources.DownloadImageAsync(endpoint, source, Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(Encoding.UTF8.GetBytes("fake image data")));
+
+            Assert.That(creator.GetContent(tag, doc), Does.Contain("data:image/png;base64,"));
+            tag.UpdateTagDefinition("Web:KrokiDiagram()");
+            Assert.That(() => creator.GetContent(tag, doc), Throws.InvalidOperationException.With.Message.Contain("no saved diagram source"));
+            _ = webResources.Received(1).DownloadImageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "5ffdf72d-5fa5-4cd6-9647-e9caa4ad5e9f",
+            Purpose = "Large diagrams are sent to Kroki as POST bodies",
+            PostCondition = "The request has a short endpoint URL, a text/plain UTF-8 body, and returns the image bytes")]
+        [Test]
+        public async Task DownloadImageAsyncPostsSourceWithoutPuttingItInUrl()
+        {
+            const string endpoint = "https://kroki.io/plantuml/png";
+            var source = "@startuml\n' " + new string('é', 10_000) + "\nA->B\n@enduml";
+            byte[] image = [137, 80, 78, 71];
+            using var client = new HttpClient(new DiagramRequestHandler(async request =>
+            {
+                Assert.That(request.Method, Is.EqualTo(HttpMethod.Post));
+                Assert.That(request.RequestUri?.AbsoluteUri, Is.EqualTo(endpoint));
+                Assert.That(request.Content?.Headers.ContentType?.MediaType, Is.EqualTo("text/plain"));
+                Assert.That(await request.Content!.ReadAsStringAsync(), Is.EqualTo(source));
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(image) };
+            }));
+            var resources = new WebResources(client);
+
+            Assert.That(await resources.DownloadImageAsync(endpoint, source), Is.EqualTo(image));
+        }
+
+        private sealed class DiagramRequestHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                => send(request);
         }
     }
 }

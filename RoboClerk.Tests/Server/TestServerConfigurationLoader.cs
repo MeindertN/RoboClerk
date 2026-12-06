@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using NSubstitute;
 using RoboClerk.Server.Configuration;
+using System;
 using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
@@ -378,6 +379,38 @@ HostAddress = ""localhost""
             // Assert
             Assert.That(config.Server.HttpPort, Is.EqualTo(9090));
             Assert.That(config.Server.HostAddress, Is.EqualTo("0.0.0.0"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "F6D282B5-A88F-4B22-A371-E3265B7C7F46",
+            Purpose = "LoadConfiguration supports SharePoint secrets from the command line and the environment",
+            PostCondition = "A nonempty command-line secret takes precedence over the environment variable")]
+        [NonParallelizable]
+        [TestCase("command-line-secret", null, "command-line-secret")]
+        [TestCase(null, "environment-secret", "environment-secret")]
+        [TestCase("command-line-secret", "environment-secret", "command-line-secret")]
+        [TestCase("", "environment-secret", "environment-secret")]
+        public void LoadConfiguration_ResolvesSharePointClientSecret(
+            string commandLineSecret, string environmentSecret, string expectedSecret)
+        {
+            const string variableName = "SP_CLIENT_SECRET";
+            var previousSecret = Environment.GetEnvironmentVariable(variableName);
+            try
+            {
+                Environment.SetEnvironmentVariable(variableName, environmentSecret);
+                var configPath = TestingHelpers.ConvertFilePath(@"C:\config\RoboClerk.Server.toml");
+                var options = commandLineSecret == null
+                    ? null
+                    : new Dictionary<string, string> { { "SPClientSecret", commandLineSecret } };
+
+                var config = loader.LoadConfiguration(configPath, options);
+
+                Assert.That(config.SharePoint.ClientSecret, Is.EqualTo(expectedSecret));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(variableName, previousSecret);
+            }
         }
 
         [UnitTestAttribute(

@@ -463,7 +463,8 @@ namespace RoboClerk.Server.Services
                 return new TagContentResult
                 {
                     Success = true,
-                    Content = content
+                    Content = content,
+                    UpdatedTag = PreserveKrokiSource(docxTag, tagRequest.RoboClerkTag)
                 };
             }
             catch (Exception ex)
@@ -471,6 +472,22 @@ namespace RoboClerk.Server.Services
                 logger.Error(ex, $"Failed to get tag content for content control: {tagRequest.ContentControlId}");
                 return new TagContentResult { Success = false, Error = $"Failed to generate content: {ex.Message}" };
             }
+        }
+
+        private static string? PreserveKrokiSource(RoboClerkDocxTag tag, string tagDefinition)
+        {
+            if (tag.Source != DataSource.Web ||
+                !string.Equals(tag.ContentCreatorID, "KrokiDiagram", StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrEmpty(tag.GetParameterOrDefault("payload")) ||
+                string.IsNullOrWhiteSpace(tag.OriginalContents))
+            {
+                return null;
+            }
+
+            // The generated image replaces the content-control text in Word. Store the source in its tag.
+            var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(tag.OriginalContents));
+            var separator = tag.Parameters.Any() ? ", " : string.Empty;
+            return tagDefinition.Insert(tagDefinition.LastIndexOf(')'), $"{separator}payload={payload}");
         }
 
         /// <summary>
@@ -1508,6 +1525,8 @@ namespace RoboClerk.Server.Services
                 var projectConfig = provider.GetRequiredService<IConfiguration>();
                 return new RoboClerk.TraceabilityAnalysis(projectConfig);
             });
+
+            services.AddTransient<IWebResources, WebResources>();
 
             // Register all content creators dynamically
             RegisterContentCreators(services);

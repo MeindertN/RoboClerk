@@ -22,10 +22,16 @@ namespace RoboClerk.Core.DocxSupport
             this.configuration = configuration;
             contentControlId = GetContentControlId();
             ParseContentControlProperties();
+            var contentElement = GetContentElement();
+            OriginalContents = contentElement is null ? string.Empty : ExtractFormattedText(contentElement);
+            OriginalContainsDrawing = contentElement?.Descendants<Drawing>().Any() == true;
+            contents = OriginalContents;
         }
 
         public override bool Inline => false; 
         public string ContentControlId => contentControlId;
+        public string OriginalContents { get; }
+        internal bool OriginalContainsDrawing { get; }
 
         public override string Contents 
         { 
@@ -116,17 +122,10 @@ namespace RoboClerk.Core.DocxSupport
         {
             var properties = contentControl.SdtProperties;
             var tag = properties?.GetFirstChild<Tag>();
-            
+
             if (tag?.Val?.Value != null)
             {
                 ParseTagContents(tag.Val.Value);
-            }
-
-            // Get initial content from the structured document tag content
-            var contentElement = GetContentElement();
-            if (contentElement != null)
-            {
-                contents = ExtractFormattedText(contentElement);
             }
         }
 

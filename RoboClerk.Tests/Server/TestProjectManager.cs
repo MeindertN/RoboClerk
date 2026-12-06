@@ -2,15 +2,19 @@ using NUnit.Framework;
 using NSubstitute;
 using RoboClerk.Server.Services;
 using RoboClerk.Server.Models;
+using RoboClerk.ContentCreators;
 using RoboClerk.Core;
 using RoboClerk.Core.Configuration;
+using RoboClerk.Core.DocxSupport;
 using RoboClerk.Core.FileProviders;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using DocumentFormat.OpenXml;
@@ -680,6 +684,52 @@ ProjectIdentifier = ""007""
             await LoadTestProject();
             var metadata = await projectManager.GetContentCreatorMetadataAsync(projectId);
             Assert.That(metadata, Is.Not.Null);
+        }
+
+        [UnitTestAttribute(
+            Identifier = "12f5e2da-7e6e-4195-a17c-1970bc6990bc",
+            Purpose = "The SharePoint project service provider can construct the Kroki diagram creator",
+            PostCondition = "The project's content creator factory resolves KrokiDiagram and its web resource dependency")]
+        [Test]
+        public async Task LoadProjectAsync_ResolvesKrokiDiagram()
+        {
+            // The project manager checks for the core assembly through the file system abstraction before loading it.
+            ((MockFileSystem)mockFileSystem).AddFile(typeof(IWebResources).Assembly.Location, new MockFileData(string.Empty));
+            await LoadTestProject();
+
+            var projectCache = typeof(ProjectManager).GetField("loadedProjects",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            var projects = (IDictionary)projectCache.GetValue(projectManager);
+            var project = projects[projectId];
+            var provider = (IServiceProvider)project.GetType().GetProperty("ProjectServiceProvider").GetValue(project);
+            var factory = provider.GetRequiredService<IContentCreatorFactory>();
+
+            Assert.That(factory.CreateContentCreator(DataSource.Web, "KrokiDiagram"), Is.TypeOf<KrokiDiagram>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "a25756b1-b72e-4cb5-8231-f8c590ec0d0f",
+            Purpose = "A Word refresh stores the original Kroki source in the returned tag",
+            PostCondition = "The returned tag retains its parameters and has a reusable payload containing the source")]
+        [Test]
+        public void PreserveKrokiSource_ReturnsReusableTag()
+        {
+            const string tagDefinition = "WEB:krokidiagram(type=plantuml, format=png, caption=Example diagram)";
+            const string source = "@startuml\nA->B\n@enduml";
+            var control = new SdtBlock(
+                new SdtProperties(new Tag { Val = tagDefinition }),
+                new SdtContentBlock(new Paragraph(new Run(new Text(source)))));
+            var tag = new RoboClerkDocxTag(control);
+            tag.Contents = "<img src=\"data:image/png;base64,AA==\" />";
+            var preserve = typeof(ProjectManager).GetMethod("PreserveKrokiSource", BindingFlags.NonPublic | BindingFlags.Static);
+
+            var updatedTag = (string)preserve.Invoke(null, new object[] { tag, tagDefinition });
+            tag.UpdateTagDefinition(updatedTag);
+
+            Assert.That(tag.GetParameterOrDefault("caption"), Is.EqualTo("Example diagram"));
+            var payload = Convert.FromBase64String(tag.GetParameterOrDefault("payload"));
+            Assert.That(Encoding.UTF8.GetString(payload), Is.EqualTo(source));
+            Assert.That(preserve.Invoke(null, new object[] { tag, updatedTag }), Is.Null);
         }
 
         [UnitTestAttribute(

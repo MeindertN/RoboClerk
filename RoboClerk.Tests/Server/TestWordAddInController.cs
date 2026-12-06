@@ -1,8 +1,6 @@
 using NUnit.Framework;
 using NSubstitute;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using RoboClerk.Server.Controllers;
 using RoboClerk.Server.Services;
 using RoboClerk.Server.Models;
@@ -11,7 +9,6 @@ using RoboClerk.ContentCreators;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using RoboClerk.Core.Configuration;
 
 namespace RoboClerk.Tests.Server
 {
@@ -23,28 +20,15 @@ namespace RoboClerk.Tests.Server
         private ISharePointService mockSharePointService;
         private ServerConfiguration serverConfiguration;
         private WordAddInController controller;
-        private DefaultHttpContext mockHttpContext;
-        private IConfiguration mockConfiguration;
 
         [SetUp]
         public void Setup()
         {
             mockProjectManager = Substitute.For<IProjectManager>();
             mockSharePointService = Substitute.For<ISharePointService>();
-            mockConfiguration = Substitute.For<IConfiguration>();
             serverConfiguration = new ServerConfiguration();
 
             controller = new WordAddInController(mockProjectManager, mockSharePointService, serverConfiguration);
-
-            // Mock HttpContext for methods that need it
-            mockHttpContext = new DefaultHttpContext();
-            var serviceCollection = new ServiceCollection();
-            serviceCollection.AddSingleton(mockConfiguration);
-            mockHttpContext.RequestServices = serviceCollection.BuildServiceProvider();
-            controller.ControllerContext = new ControllerContext()
-            {
-                HttpContext = mockHttpContext
-            };
         }
 
         [UnitTestAttribute(
@@ -182,8 +166,7 @@ namespace RoboClerk.Tests.Server
                 SiteUrl = "https://site" 
             };
             
-            mockConfiguration.IsConfigOverridden("SPClientSecret").Returns(true);
-            mockConfiguration.GetConfigOverrideValue("SPClientSecret").Returns("secret");
+            serverConfiguration.SharePoint.ClientSecret = "secret";
             
             mockSharePointService.ExtractProjectInfoFromDocumentUrlAsync(request.DocumentUrl, "secret").Returns(spInfo);
             
@@ -216,8 +199,7 @@ namespace RoboClerk.Tests.Server
             var request = new LoadProjectRequest { DocumentUrl = "https://sharepoint.com/doc.docx" };
             var spInfo = new SharePointProjectInfo { Success = false, Error = "Failed" };
             
-            mockConfiguration.IsConfigOverridden("SPClientSecret").Returns(true);
-            mockConfiguration.GetConfigOverrideValue("SPClientSecret").Returns("secret");
+            serverConfiguration.SharePoint.ClientSecret = "secret";
             
             mockSharePointService.ExtractProjectInfoFromDocumentUrlAsync(request.DocumentUrl, "secret").Returns(spInfo);
 
@@ -227,6 +209,8 @@ namespace RoboClerk.Tests.Server
             // Assert
             var badRequestResult = result.Result as BadRequestObjectResult;
             Assert.That(badRequestResult, Is.Not.Null);
+            Assert.That(badRequestResult.Value, Is.TypeOf<ProjectLoadResult>());
+            Assert.That(((ProjectLoadResult)badRequestResult.Value).Error, Is.EqualTo(spInfo.Error));
         }
 
         [UnitTestAttribute(

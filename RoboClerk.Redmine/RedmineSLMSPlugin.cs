@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using Tomlyn.Model;
 
@@ -889,18 +890,33 @@ namespace RoboClerk.Redmine
             return resultItem;
         }
 
+        private T GetFromRedmine<T>(RestRequest request) where T : new()
+        {
+            try
+            {
+                return _client.GetAsync<T>(request);
+            }
+            catch (Exception ex) when (ex is TimeoutException ||
+                ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError })
+            {
+                var address = new Uri(apiEndpoint).GetComponents(
+                    UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+                throw new InvalidOperationException($"The Redmine server at {address} is not reachable.", ex);
+            }
+        }
+
         private int GetProjectID(string projectName)
         {
             var request = new RestRequest("projects.json", Method.Get)
                 .AddParameter("limit", 100)
                 .AddParameter("key", apiKey);
             List<RedmineProject> projects = new List<RedmineProject>();
-            var response = _client.GetAsync<RedmineProjects>(request);
+            var response = GetFromRedmine<RedmineProjects>(request);
             projects.AddRange(response.Projects);
             while (response.Limit + response.Offset < response.TotalCount)
             {
                 request.AddOrUpdateParameter("offset", response.Offset + response.Limit);
-                response = _client.GetAsync<RedmineProjects>(request);
+                response = GetFromRedmine<RedmineProjects>(request);
                 projects.AddRange(response.Projects);
             }
             foreach (var project in projects)
@@ -919,7 +935,7 @@ namespace RoboClerk.Redmine
             var request = new RestRequest("trackers.json", Method.Get)
                 .AddParameter("key", apiKey);
 
-            var response = _client.GetAsync<RedmineTrackers>(request);
+            var response = GetFromRedmine<RedmineTrackers>(request);
             Dictionary<string, int> trackers = new Dictionary<string, int>();
 
             foreach (var tracker in response.Trackers)
@@ -937,7 +953,7 @@ namespace RoboClerk.Redmine
                 .AddParameter("include", "relations")
                 .AddParameter("status_id", "*")
                 .AddParameter("issue_id", issueID);
-            var response = _client.GetAsync<RedmineIssues>(request);
+            var response = GetFromRedmine<RedmineIssues>(request);
             if (response.Issues.Count == 0)
             {
                 return null;
@@ -958,12 +974,12 @@ namespace RoboClerk.Redmine
                 .AddParameter("status_id", "*")
                 .AddParameter("tracker_id", trackerID);
             List<RedmineIssue> issues = new List<RedmineIssue>();
-            var response = _client.GetAsync<RedmineIssues>(request);
+            var response = GetFromRedmine<RedmineIssues>(request);
             issues.AddRange(response.Issues);
             while (response.Limit + response.Offset < response.TotalCount)
             {
                 request.AddOrUpdateParameter("offset", response.Offset + response.Limit);
-                response = _client.GetAsync<RedmineIssues>(request);
+                response = GetFromRedmine<RedmineIssues>(request);
                 issues.AddRange(response.Issues);
             }
             return issues;
@@ -993,7 +1009,7 @@ namespace RoboClerk.Redmine
         {
             var request = new RestRequest($"projects/{projectID}/versions.json", Method.Get)
                 .AddParameter("key", apiKey);
-            var response = _client.GetAsync<VersionList>(request);
+            var response = GetFromRedmine<VersionList>(request);
             if (response.TotalCount == 0)
             {
                 return null;

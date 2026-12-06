@@ -321,8 +321,7 @@ static void RegisterRoboClerkServices(IServiceCollection services, string[] args
                 var serviceProvider = services.BuildServiceProvider();
                 var serverConfig = serviceProvider.GetRequiredService<ServerConfiguration>();
                 
-                // Add SharePoint ClientID, TenantID, and ClientSecret from server config to RoboClerk command-line options
-                // These can be overridden by actual command-line options if provided
+                // Supply missing SharePoint IDs from server configuration.
                 if (!commandlineOptions.ContainsKey("SPClientId") && !string.IsNullOrEmpty(serverConfig.SharePoint.ClientId))
                 {
                     commandlineOptions["SPClientId"] = serverConfig.SharePoint.ClientId;
@@ -331,7 +330,8 @@ static void RegisterRoboClerkServices(IServiceCollection services, string[] args
                 {
                     commandlineOptions["SPTenantId"] = serverConfig.SharePoint.TenantId;
                 }
-                if (!commandlineOptions.ContainsKey("SPClientSecret") && !string.IsNullOrEmpty(serverConfig.SharePoint.ClientSecret))
+                // Use the same resolved secret for the file provider and the Word endpoint.
+                if (!string.IsNullOrEmpty(serverConfig.SharePoint.ClientSecret))
                 {
                     commandlineOptions["SPClientSecret"] = serverConfig.SharePoint.ClientSecret;
                 }

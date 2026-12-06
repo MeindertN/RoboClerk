@@ -240,13 +240,13 @@ namespace RoboClerk.Server.Configuration
                 }
             }
 
-            // Apply environment variable overrides after command line (highest priority)
+            // Apply environment variable overrides after command line.
             return ApplyEnvironmentVariableOverrides(config);
         }
 
         /// <summary>
         /// Apply environment variable overrides for sensitive settings.
-        /// Environment variables take highest priority for secrets management.
+        /// A nonempty SharePoint client secret from the command line takes precedence.
         /// </summary>
         private ServerConfiguration ApplyEnvironmentVariableOverrides(ServerConfiguration config)
         {
@@ -266,7 +266,7 @@ namespace RoboClerk.Server.Configuration
             }
 
             var spClientSecret = Environment.GetEnvironmentVariable("SP_CLIENT_SECRET");
-            if (!string.IsNullOrEmpty(spClientSecret))
+            if (string.IsNullOrEmpty(config.SharePoint.ClientSecret) && !string.IsNullOrEmpty(spClientSecret))
             {
                 config.SharePoint.ClientSecret = spClientSecret;
                 logger.Info("SharePoint ClientSecret loaded from environment variable SP_CLIENT_SECRET");
@@ -344,6 +344,12 @@ namespace RoboClerk.Server.Configuration
 
         private void ApplyCommandLineOverride(ServerConfiguration config, string key, string value)
         {
+            if (key == "SPClientSecret")
+            {
+                config.SharePoint.ClientSecret = value;
+                return;
+            }
+
             // Support dot notation for nested properties (e.g., "Server.HttpPort")
             var parts = key.Split('.');
             if (parts.Length != 2) return;

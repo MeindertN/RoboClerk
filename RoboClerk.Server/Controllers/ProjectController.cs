@@ -77,7 +77,6 @@ namespace RoboClerk.Server.Controllers
                 {
                     logger.Info($"Extracting project information from document URL");
                     
-                    // Get SPClientSecret from server configuration (already loaded from environment variable or config file)
                     var clientSecret = serverConfiguration.SharePoint.ClientSecret;
                     
                     if (string.IsNullOrEmpty(clientSecret))

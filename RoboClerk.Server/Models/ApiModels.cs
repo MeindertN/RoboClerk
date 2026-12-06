@@ -62,6 +62,7 @@ namespace RoboClerk.Server.Models
         public bool Success { get; init; }
         public string? Error { get; init; }
         public string? Content { get; init; }
+        public string? UpdatedTag { get; init; }
     }
         
     public record RefreshResult

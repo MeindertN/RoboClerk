@@ -1,9 +1,8 @@
 ﻿using RoboClerk.Core.Configuration;
 using RoboClerk.Core;
+using RoboClerk.Core.DocxSupport;
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -14,7 +13,7 @@ namespace RoboClerk.ContentCreators
 {
     public interface IWebResources
     {
-        Task<byte[]> DownloadImageAsync(string url, CancellationToken cancellationToken = default);
+        Task<byte[]> DownloadImageAsync(string url, string diagramSource, CancellationToken cancellationToken = default);
     }
 
     public class WebResources : IWebResources
@@ -24,17 +23,29 @@ namespace RoboClerk.ContentCreators
             Timeout = TimeSpan.FromSeconds(30) // Set a reasonable timeout
         };
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
+        private readonly HttpClient httpClient;
 
-        public async Task<byte[]> DownloadImageAsync(string url, CancellationToken cancellationToken = default)
+        public WebResources() : this(_httpClient)
+        {
+        }
+
+        internal WebResources(HttpClient httpClient)
+        {
+            this.httpClient = httpClient;
+        }
+
+        public async Task<byte[]> DownloadImageAsync(string url, string diagramSource, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(url))
                 throw new ArgumentException("URL must not be empty", nameof(url));
 
             try
             {
-                logger.Debug($"Attempting to download image from URL: {url}");
-                // Fetch the image bytes with timeout handling
-                return await _httpClient.GetByteArrayAsync(url, cancellationToken);
+                logger.Debug($"Requesting diagram image from {url}");
+                using var body = new StringContent(diagramSource, Encoding.UTF8, "text/plain");
+                using var response = await httpClient.PostAsync(url, body, cancellationToken).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
@@ -43,7 +54,7 @@ namespace RoboClerk.ContentCreators
             }
             catch (TaskCanceledException ex) when (ex.InnerException is TimeoutException || cancellationToken.IsCancellationRequested)
             {
-                logger.Error($"Request to Kroki service timed out after 30 seconds: {ex.Message}");
+                logger.Error($"Request to Kroki service timed out: {ex.Message}");
                 throw new Exception("Request to Kroki service timed out. The service may be temporarily unavailable or experiencing high load.", ex);
             }
             catch (Exception ex)
@@ -139,24 +150,6 @@ namespace RoboClerk.ContentCreators
 
         public override ContentCreatorMetadata GetMetadata() => StaticMetadata;
 
-        private string EncodeToKroki(string diagramSource)
-        {
-            // 1) UTF-8 bytes
-            byte[] utf8 = Encoding.UTF8.GetBytes(diagramSource);
-
-            // 2) Compress with zlib wrapper at best compression
-            using (var ms = new MemoryStream())
-            {
-                using (ZLibStream zlib = new(ms, CompressionMode.Compress, true))
-                {
-                    zlib.Write(utf8);
-                }
-                var encodedOutput = Convert.ToBase64String(ms.ToArray()).Replace('+', '-').Replace('/', '_');
-
-                return encodedOutput;
-            }
-        }
-
         public override string GetContent(IRoboClerkTag tag, DocumentConfig doc)
         {
             //we are hardcoding the kroki URL for now
@@ -166,14 +159,20 @@ namespace RoboClerk.ContentCreators
             if (string.IsNullOrEmpty(krokiPayload))
             {
                 krokiPayload = tag.Contents;
+                if (tag is RoboClerkDocxTag docxTag)
+                {
+                    krokiPayload = docxTag.OriginalContents;
+                    if (docxTag.OriginalContainsDrawing || krokiPayload.TrimStart().StartsWith("Diagram Error:", StringComparison.Ordinal))
+                        krokiPayload = string.Empty;
+                }
             }
             else
             {
                 krokiPayload = Encoding.UTF8.GetString(Convert.FromBase64String(krokiPayload));
             }
 
-            //take the tag contents and convert them to Kroki encoding
-            string base64 = EncodeToKroki(krokiPayload);
+            if (string.IsNullOrWhiteSpace(krokiPayload))
+                throw new InvalidOperationException("The Kroki tag has no saved diagram source. Restore the original source or set the payload parameter.");
 
             string diagramType = tag.GetParameterOrDefault("type", "plantuml");
             string imageFormat = tag.GetParameterOrDefault("format", "png");
@@ -186,7 +185,8 @@ namespace RoboClerk.ContentCreators
             {
                 //download the image and save it to the media directory with timeout
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                byte[] imagebytes = webResources.DownloadImageAsync($"{krokiURL}/{diagramType}/{imageFormat}/{base64}", cts.Token).Result;
+                var endpoint = $"{krokiURL}/{Uri.EscapeDataString(diagramType)}/{Uri.EscapeDataString(imageFormat)}";
+                byte[] imagebytes = webResources.DownloadImageAsync(endpoint, krokiPayload, cts.Token).GetAwaiter().GetResult();
                 string imagetag = string.Empty;
                 if (configuration.OutputFormat.ToUpper() == "HTML" || configuration.OutputFormat.ToUpper() == "DOCX")
                 {

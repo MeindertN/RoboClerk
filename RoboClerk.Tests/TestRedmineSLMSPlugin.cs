@@ -3,6 +3,8 @@ using NUnit.Framework.Legacy;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using NSubstitute;
 using RoboClerk.Core.Configuration;
@@ -180,6 +182,26 @@ namespace RoboClerk.Redmine.Tests
         {
             fileSystem.File.ReadAllText(Arg.Any<string>()).Returns(ConvertTomlTableToString(configTable));
             plugin.InitializePlugin(configuration);
+        }
+
+        private void InitializePluginForRequestFailure(string endpoint = "http://localhost:3001/")
+        {
+            var configTable = CreateBaseConfiguration();
+            SetupTruthItemConfigurations(configTable, new Dictionary<string, string>
+            {
+                ["SystemRequirement"] = "SystemRequirement",
+                ["SoftwareRequirement"] = "SoftwareRequirement",
+                ["DocumentationRequirement"] = "Documentation",
+                ["DocContent"] = "DocContent",
+                ["SoftwareSystemTest"] = "SoftwareSystemTest",
+                ["Anomaly"] = "Bug",
+                ["Risk"] = "Risk",
+                ["SOUP"] = "SOUP"
+            });
+            SetupMockFileSystem();
+            SetupMockConfiguration();
+            configuration.ConfigOverrideOrDefault("RedmineAPIEndpoint", Arg.Any<string>()).Returns(endpoint);
+            InitializePluginWithConfiguration(configTable);
         }
 
         #endregion
@@ -1100,6 +1122,60 @@ namespace RoboClerk.Redmine.Tests
 
             // Act & Assert
             ClassicAssert.DoesNotThrow(() => plugin.RefreshItems());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "2e0fdbc3-f0eb-4175-bdf2-bd03ac6f486",
+            Purpose = "Refreshing Redmine items reports the configured address when the connection fails",
+            PostCondition = "The error names Redmine and includes the address without credentials or query parameters. The original exception is retained for logging.")]
+        [Test]
+        public void TestRefreshItemsReportsUnreachableRedmineAddress()
+        {
+            InitializePluginForRequestFailure("http://test-user:test-password@redmine.example:3001/redmine/?token=test-token");
+            var failure = new HttpRequestException(HttpRequestError.ConnectionError, "Connection timed out.");
+            redmineClient.GetAsync<RedmineProjects>(Arg.Any<RestRequest>())
+                .Returns(_ => throw failure);
+
+            var exception = Assert.Throws<InvalidOperationException>(() => plugin.RefreshItems());
+
+            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://redmine.example:3001/redmine/ is not reachable."));
+            Assert.That(exception.InnerException, Is.SameAs(failure));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "8493f66b-1bf5-4cce-b2a3-a7635741c486",
+            Purpose = "Refreshing Redmine items reports an unreachable server when a request times out",
+            PostCondition = "The error includes the Redmine server address and retains the original timeout.")]
+        [Test]
+        public void TestRefreshItemsReportsRedmineRequestTimeout()
+        {
+            SetupMockRedmineResponses();
+            InitializePluginForRequestFailure();
+            var failure = new TimeoutException("Request timed out.");
+            redmineClient.GetAsync<VersionList>(Arg.Any<RestRequest>())
+                .Returns(_ => throw failure);
+
+            var exception = Assert.Throws<InvalidOperationException>(() => plugin.RefreshItems());
+
+            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://localhost:3001/ is not reachable."));
+            Assert.That(exception.InnerException, Is.SameAs(failure));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "e239179c-ce83-4d9c-bfba-6f1e10b4e262",
+            Purpose = "Refreshing Redmine items preserves HTTP errors received from a reachable server",
+            PostCondition = "An unauthorized response still reports its original error.")]
+        [Test]
+        public void TestRefreshItemsPreservesRedmineAuthenticationError()
+        {
+            InitializePluginForRequestFailure();
+            var failure = new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
+            redmineClient.GetAsync<RedmineProjects>(Arg.Any<RestRequest>())
+                .Returns(_ => throw failure);
+
+            var exception = Assert.Throws<HttpRequestException>(() => plugin.RefreshItems());
+
+            Assert.That(exception, Is.SameAs(failure));
         }
 
         [UnitTestAttribute(
