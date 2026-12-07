@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>RoboClerk.Server</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -34,7 +34,6 @@
 
   <ItemGroup>
     <PackageReference Include="Azure.Identity" Version="1.17.1" />
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="8.0.0" />
     <PackageReference Include="Microsoft.Graph" Version="5.97.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.5.0" />
     <PackageReference Include="NLog" Version="5.3.4" />
@@ -48,6 +47,18 @@
     <ProjectReference Include="..\RoboClerk.Core\RoboClerk.Core.csproj" />
     <ProjectReference Include="..\RoboClerk.SharePointFileProviderPlugin\RoboClerk.SharePointFileProvider.csproj" />
     <ProjectReference Include="..\RoboClerk\RoboClerk.csproj" />
+  </ItemGroup>
+
+  <!-- Build the plugins before CopyConfigFiles stages their assemblies and configuration. -->
+  <ItemGroup>
+    <ProjectReference Include="..\RoboClerk.AnnotatedUnitTests\RoboClerk.AnnotatedUnitTests.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.AzureDevOps\RoboClerk.AzureDevOps.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.DependenciesFile\RoboClerk.DependenciesFile.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.OpenAI\RoboClerk.OpenAI.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.Redmine\RoboClerk.Redmine.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.TestDescriptionImportPlugin\RoboClerk.TestDescriptionFilePlugin.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.TestResultsFilePlugin\RoboClerk.TestResultsFilePlugin.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\RoboClerk.UnitTestFN\RoboClerk.UnitTestFN.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

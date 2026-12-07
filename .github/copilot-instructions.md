@@ -1,7 +1,7 @@
 # RoboClerk Project Copilot Instructions
 
 ## Project Overview
-RoboClerk is a documentation generation tool built with .NET 8 that uses a plugin architecture to extract information from various sources (requirements management systems, source code, test results) and generate technical documentation in formats like AsciiDoc.
+RoboClerk is a documentation generation tool built with .NET 11 that uses a plugin architecture to extract information from various sources (requirements management systems, source code, test results) and generate technical documentation in formats like AsciiDoc.
 
 ## Coding Standards
 
@@ -100,7 +100,7 @@ public void TestMethodName()
 ## Technology Stack
 
 ### Target Framework
-- .NET 8.0 for all projects
+- .NET 11 for all projects
 - Use latest C# language features appropriately
 
 ### Key Dependencies

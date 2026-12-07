@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # Build stage
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy solution file and ALL project files for proper dependency resolution
@@ -66,7 +66,7 @@ RUN dotnet publish -c Release -o /app/plugins --no-restore
 # ==============================================================================
 # Runtime stage - using Alpine for smaller image size
 # ==============================================================================
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine AS runtime
 
 # Install required dependencies
 # - icu-libs: Required for globalization support

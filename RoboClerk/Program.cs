@@ -343,7 +343,10 @@ namespace RoboClerk
             }
             finally
             {
-                roboClerkLogger.WriteLogToFile();
+                if (roboClerkLogger.Configured)
+                {
+                    roboClerkLogger.WriteLogToFile();
+                }
             }
             return 0;
         }

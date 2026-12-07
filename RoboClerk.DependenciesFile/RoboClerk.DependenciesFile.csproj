@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-      <TargetFramework>net8.0</TargetFramework>
+      <TargetFramework>net11.0</TargetFramework>
 	  <ApplicationIcon />
 	  <OutputType>Library</OutputType>
 	  <StartupObject />
@@ -20,7 +20,6 @@
 
 	<ItemGroup>
 	  <PackageReference Include="SkiaSharp" Version="2.88.9" />
-	  <PackageReference Include="System.Text.Json" Version="8.0.6" />
 	</ItemGroup>
 	
   <ItemGroup>

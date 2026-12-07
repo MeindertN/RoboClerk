@@ -18,7 +18,7 @@ A web API server that exposes RoboClerk functionality for integration with Word 
 
 ### Prerequisites
 
-- .NET 8.0 SDK
+- .NET 11 SDK
 - RoboClerk project hosted on SharePoint with DOCX templates
 - SharePoint App Registration in Azure AD with appropriate permissions
 - Word add-in for document interaction (optional, for end-user scenarios)
@@ -217,7 +217,7 @@ Response:
   },
   "environment": "Production",
   "runtime": {
-    "framework": ".NET 8.0.0",
+    "framework": ".NET 11.0.0",
     "osDescription": "Linux 5.15.0",
     "processArchitecture": "X64"
   },

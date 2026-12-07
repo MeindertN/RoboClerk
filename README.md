@@ -23,6 +23,8 @@ The advent of modern AI, particularly Large Language Models (LLMs), has signific
 
 ## Getting Started
 
+Building from source requires the .NET 11 SDK. To stage fresh CLI binaries, plugins, and templates for the CLI Docker image, run `dotnet build RoboClerk.sln --configuration ReleasePublish` from the repository root. Build the image from the `RoboClerkDocker` directory after staging.
+
 1. Pull the RoboClerk docker container for the release you want to use:
 
 ```

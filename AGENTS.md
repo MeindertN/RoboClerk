@@ -21,7 +21,7 @@ Preserve the identifier when renaming or revising an existing test. For a new te
 
 ## Build and test
 
-Run these commands from the repository root with the .NET 8 SDK. Building the solution stages the plugin assemblies, templates, and configuration files.
+Run these commands from the repository root with the .NET 11 SDK. Building the solution stages the plugin assemblies, templates, and configuration files.
 
 ```sh
 dotnet restore RoboClerk.sln

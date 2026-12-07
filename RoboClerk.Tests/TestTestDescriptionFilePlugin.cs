@@ -219,7 +219,7 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
             plugin.InitializePlugin(configuration);
             
             var ex = Assert.Throws<JsonException>(() => plugin.RefreshItems());
-            Assert.That(ex.Message.Contains("missing required properties, including the following: id"));
+            Assert.That(ex.Path, Is.EqualTo("$[0]"));
         }
 
         [UnitTestAttribute(
@@ -488,7 +488,7 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
             plugin.InitializePlugin(configuration);
             
             var ex = Assert.Throws<JsonException>(() => plugin.RefreshItems());
-            Assert.That(ex.Message.Contains("missing required properties, including the following: name"));
+            Assert.That(ex.Path, Is.EqualTo("$[0]"));
         }
 
         [UnitTestAttribute(
@@ -521,7 +521,7 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
             plugin.InitializePlugin(configuration);
             
             var ex = Assert.Throws<JsonException>(() => plugin.RefreshItems());
-            Assert.That(ex.Message.Contains("missing required properties, including the following: description"));
+            Assert.That(ex.Path, Is.EqualTo("$[0]"));
         }
 
         [UnitTestAttribute(

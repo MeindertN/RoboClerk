@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # Build stage
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY ["RoboClerk.sln", "./"]
@@ -61,7 +61,7 @@ RUN dotnet publish -c Debug -o /app/plugins --no-restore
 # ==============================================================================
 # Runtime stage - using full SDK for debugging (not Alpine)
 # ==============================================================================
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS runtime
 
 # Install vsdbg (Visual Studio Debugger)
 RUN apt-get update && apt-get install -y unzip curl procps \
