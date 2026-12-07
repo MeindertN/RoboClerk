@@ -36,7 +36,7 @@ CredentialKey = ""GITHUB_TOKEN""
 ShallowClone = true
 TimeoutSeconds = 600
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -75,7 +75,7 @@ CommitSha = ""abc123def456""
 SourcePath = ""tests""
 AuthMethod = ""none""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -105,7 +105,7 @@ Tag = ""v1.2.3""
 SourcePath = ""tests/unit""
 AuthMethod = ""none""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -129,7 +129,7 @@ Project = ""LocalTests""
 TestDirectory = ""/path/to/tests""
 FileMasks = [""*.cs""]
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -158,7 +158,7 @@ FileMasks = [""*.cs""]
 RepositoryUrl = ""https://github.com/user/repo.git""
 Branch = ""main""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act & Assert
@@ -178,7 +178,7 @@ Language = ""csharp""
 Project = ""IncompleteConfig""
 FileMasks = [""*.cs""]
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act & Assert
@@ -210,7 +210,7 @@ RepositoryUrl = ""https://github.com/user/repo.git""
 AuthMethod = ""{authMethodStr}""
 CredentialKey = ""{credKey}""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -236,7 +236,7 @@ FileMasks = [""*.cs""]
 [GitSource]
 RepositoryUrl = ""https://github.com/user/repo.git""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act
@@ -268,7 +268,7 @@ FileMasks = [""*.cs""]
 [GitSource]
 RepositoryUrl = ""https://github.com/user/repo.git""
 ";
-            var model = Toml.ToModel(toml);
+            var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
             var testConfig = new SourceTestConfiguration();
 
             // Act

@@ -79,7 +79,7 @@ namespace RoboClerk.SharePointFileProvider
             }
             
             var configFileLocation = fileSystem.Combine(pluginConfDir, confFileName);
-            return Toml.Parse(fileSystem.ReadAllText(configFileLocation)).ToModel();
+            return TomlSerializer.Deserialize<TomlTable>(fileSystem.ReadAllText(configFileLocation))!;
         }
 
         /// <summary>

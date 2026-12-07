@@ -18,7 +18,6 @@ using System.Text;
 using System.Linq;
 using Tomlyn;
 using Tomlyn.Model;
-using Tomlyn.Syntax;
 using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
 
 namespace RoboClerk.Server.Services
@@ -135,8 +134,7 @@ namespace RoboClerk.Server.Services
 
                 var content = await GetProjectConfigurationContentAsync(projectId);
                 
-                // Use standard Model API as requested to avoid Syntax API issues
-                var model = Toml.ToModel(content);
+                var model = TomlSerializer.Deserialize<TomlTable>(content)!;
                 
                 TomlTable configValuesTable;
                 if (model.ContainsKey("ConfigValues"))
@@ -181,7 +179,7 @@ namespace RoboClerk.Server.Services
                 }
                 
                 // Convert back to string
-                var newContent = Toml.FromModel(model);
+                var newContent = TomlSerializer.Serialize(model);
                 
                 // Write updated configuration back to SharePoint
                 await fileProvider.WriteAllTextAsync(projectConfigPath, newContent);
@@ -608,7 +606,7 @@ namespace RoboClerk.Server.Services
             try
             {
                 // 1. Syntax check
-                var model = Toml.Parse(configurationContent).ToModel();
+                _ = TomlSerializer.Deserialize<TomlTable>(configurationContent);
 
                 // 2. Semantic check (Load config)
                 // We need the base configuration to clone from

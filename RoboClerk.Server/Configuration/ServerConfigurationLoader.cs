@@ -38,7 +38,7 @@ namespace RoboClerk.Server.Configuration
                 logger.Info($"Loading server configuration from: {configFilePath}");
                 
                 var tomlContent = fileSystem.File.ReadAllText(configFilePath);
-                var tomlModel = Toml.ToModel(tomlContent);
+                var tomlModel = TomlSerializer.Deserialize<TomlTable>(tomlContent)!;
 
                 // Parse each section
                 ParseServerSection(tomlModel, config.Server);

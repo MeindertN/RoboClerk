@@ -250,7 +250,7 @@ namespace RoboClerk.Configuration
 
         internal void ReadGeneralConfigFile(string configFile)
         {
-            var toml = Toml.Parse(configFile).ToModel();
+            var toml = TomlSerializer.Deserialize<TomlTable>(configFile)!;
             foreach (var obj in (TomlArray)toml["PluginDirs"])
             {
                 pluginDirs.Add((string)obj);
@@ -264,7 +264,7 @@ namespace RoboClerk.Configuration
 
         private void ReadProjectConfigFile(string projectConfig)
         {
-            var toml = Toml.Parse(projectConfig).ToModel();
+            var toml = TomlSerializer.Deserialize<TomlTable>(projectConfig)!;
             templateDir = ConfigOverrideOrDefault("TemplateDirectory", (string)toml["TemplateDirectory"]);
             outputDir = ConfigOverrideOrDefault("OutputDirectory", (string)toml["OutputDirectory"]);
             projectRoot = ConfigOverrideOrDefault("ProjectRoot", (string)toml["ProjectRoot"]);

@@ -29,7 +29,7 @@ namespace RoboClerk
             }
             
             var configFileLocation = fileProvider.Combine(pluginConfDir, confFileName);
-            return Toml.Parse(fileProvider.ReadAllText(configFileLocation)).ToModel();
+            return TomlSerializer.Deserialize<TomlTable>(fileProvider.ReadAllText(configFileLocation))!;
         }
     }
-} 
+}
