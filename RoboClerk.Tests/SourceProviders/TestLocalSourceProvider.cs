@@ -72,9 +72,10 @@ namespace RoboClerk.Tests
         {
             // Arrange
             var directoryPath = "{PROJECTROOT}src";
-            var projectRoot = "/project/";
-            mockFileProvider.DirectoryExists(Arg.Any<string>()).Returns(true);
-            mockFileProvider.GetFullPath(Arg.Is<string>(s => s.Contains("/project/src"))).Returns("/project/src");
+            var projectRoot = TestingHelpers.ConvertFilePath(@"C:\project\");
+            var expectedPath = System.IO.Path.Combine(projectRoot, "src");
+            mockFileProvider.GetFullPath(expectedPath).Returns(expectedPath);
+            mockFileProvider.DirectoryExists(expectedPath).Returns(true);
 
             var provider = new LocalSourceProvider(directoryPath, projectRoot, mockFileProvider);
 
@@ -82,7 +83,7 @@ namespace RoboClerk.Tests
             var result = await provider.PrepareSourceAsync();
 
             // Assert
-            Assert.That(result, Does.Contain("src"));
+            Assert.That(result, Is.EqualTo(expectedPath));
         }
 
         [UnitTestAttribute(

@@ -96,9 +96,9 @@ namespace RoboClerk.SourceProviders
                     GitAuthMethod.Token when host.Contains("gitlab") =>
                         BuildHttpsUrl(uri, $"oauth2:{credential}"),
 
-                    // Azure DevOps token authentication
+                    // UriBuilder requires a username when the PAT is supplied as the password.
                     GitAuthMethod.Token when host.Contains("dev.azure.com") || host.Contains("visualstudio.com") =>
-                        BuildHttpsUrl(uri, $":{credential}"),
+                        BuildHttpsUrl(uri, $"git:{credential}"),
 
                     // Bitbucket token authentication
                     GitAuthMethod.Token when host.Contains("bitbucket") =>

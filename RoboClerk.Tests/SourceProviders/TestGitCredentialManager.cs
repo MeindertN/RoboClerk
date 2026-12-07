@@ -215,8 +215,7 @@ namespace RoboClerk.Tests
             var result = manager.BuildAuthenticatedUrl(originalUrl, GitAuthMethod.Token, "mytoken");
 
             // Assert
-            Assert.That(result, Does.Contain("dev.azure.com"));
-            Assert.That(result, Does.Contain("mytoken"));
+            Assert.That(result, Is.EqualTo("https://git:mytoken@dev.azure.com/org/project/_git/repo"));
         }
 
         [UnitTestAttribute(

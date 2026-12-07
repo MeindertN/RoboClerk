@@ -318,8 +318,8 @@ UseGit = false";
 
         [UnitTestAttribute(
         Identifier = "AAE8D0FE-61C4-4E89-A042-BDECEE4D4EAE",
-        Purpose = "SourceCodeAnalysisPlugin is created and initialized, subdirs set to false, one of the provided directories does not exist",
-        PostCondition = "Exception thrown")]
+        Purpose = "SourceCodeAnalysisPlugin validates each configured source directory during initialization",
+        PostCondition = "Initializing with a missing source directory throws DirectoryNotFoundException")]
         [Test]
         public void TestSourceCodeAnalysisPlugin6()
         {
@@ -366,9 +366,8 @@ UseGit = false";
             fs.File.WriteAllText(TestingHelpers.ConvertFilePath(@"C:\TestSourceCodeAnalysisPlugin.toml"), tomlFile);
 
             var testPlugin = new TestSourceCodeAnalysisPlugin(fileProvider);
-            testPlugin.InitializePlugin(config);
-
-            Assert.Throws<System.IO.DirectoryNotFoundException>(()=>testPlugin.RefreshItems());
+            var exception = Assert.Throws<System.IO.DirectoryNotFoundException>(() => testPlugin.InitializePlugin(config));
+            Assert.That(exception.Message, Does.Contain(TestingHelpers.ConvertFilePath(@"C:\RoboClerkTest3")));
         }
 
     }

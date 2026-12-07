@@ -92,19 +92,22 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
             Identifier = "b4567890-5678-9abc-def0-123456789012",
-            Purpose = "Verify Cleanup returns false for non-existent directory",
-            PostCondition = "Returns false without throwing")]
+            Purpose = "Verify Cleanup succeeds when a registered directory has already been removed",
+            PostCondition = "Returns true and removes the stale registration")]
         [Test]
-        public void Cleanup_NonExistentDirectory_ReturnsFalse()
+        public void Cleanup_AlreadyRemovedDirectory_SucceedsAndUnregisters()
         {
             // Arrange
             using var manager = new TempDirectoryManager(mockFileSystem);
+            var tempDir = manager.CreateTempDirectory("test");
+            mockFileSystem.Directory.Delete(tempDir);
 
             // Act
-            var result = manager.Cleanup("/nonexistent/directory");
+            var result = manager.Cleanup(tempDir);
 
             // Assert
-            Assert.That(result, Is.False);
+            Assert.That(result, Is.True);
+            Assert.That(manager.RegisteredDirectories, Does.Not.Contain(tempDir));
         }
 
         [UnitTestAttribute(
