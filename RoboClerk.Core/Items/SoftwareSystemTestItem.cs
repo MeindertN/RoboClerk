@@ -76,7 +76,7 @@ namespace RoboClerk
                 {
                     continue; //skip empty lines
                 }
-                if (!line.ToUpper().Contains("THEN:") && !thenFound)
+                if (!line.Contains("THEN:", StringComparison.OrdinalIgnoreCase) && !thenFound)
                 {
                     output.Add(new TestStep((output.Count + 1).ToString(), line, string.Empty));
                 }
@@ -84,17 +84,21 @@ namespace RoboClerk
                 {
                     if (!thenFound)
                     {
+                        if (output.Count == 0)
+                        {
+                            throw new FormatException("A test action is required before the first THEN line.");
+                        }
                         thenFound = true;
-                        output[output.Count - 1].ExpectedResult = line;
+                        output[^1].ExpectedResult = line;
                     }
-                    else if (line.ToUpper().Contains("WHEN:"))
+                    else if (line.Contains("WHEN:", StringComparison.OrdinalIgnoreCase))
                     {
                         output.Add(new TestStep((output.Count + 1).ToString(), line, string.Empty));
                         thenFound = false;
                     }
-                    else if (!line.ToUpper().Contains("AND:"))
+                    else if (!line.Contains("AND:", StringComparison.OrdinalIgnoreCase))
                     {
-                        output[output.Count - 1].ExpectedResult = output[output.Count - 1].ExpectedResult + '\n' + line;
+                        output[^1].ExpectedResult += '\n' + line;
                     }
                     else
                     {

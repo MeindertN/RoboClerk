@@ -2,14 +2,12 @@
 using RoboClerk.Core.Configuration;
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
-using System.Security.Cryptography;
 
 namespace RoboClerk
 {
     public class PluginDataSources : DataSourcesBase, IDataSources
     {
-        private List<IDataSourcePlugin> plugins = new List<IDataSourcePlugin>();
+        private readonly List<IDataSourcePlugin> plugins = new();
 
         private readonly IPluginLoader pluginLoader;
 
@@ -20,50 +18,35 @@ namespace RoboClerk
             LoadPlugins();
         }
 
-        private void LoadPlugins()
+        internal static IDataSourcePlugin LoadPlugin(string name, IConfiguration configuration,
+            IPluginLoader pluginLoader, IFileProviderPlugin fileSystem)
         {
-            foreach (var val in configuration.DataSourcePlugins)
+            foreach (var dir in configuration.PluginDirs)
             {
-                bool found = false;
-                foreach (var dir in configuration.PluginDirs)
+                var plugin = pluginLoader.LoadByName<IDataSourcePlugin>(dir, name, sc =>
                 {
-                    var plugin = pluginLoader.LoadByName<IDataSourcePlugin>(
-                        pluginDir: dir,
-                        typeName: val,
-                        configureGlobals: sc =>
-                        {
-                            sc.AddSingleton(fileSystem);
-                            sc.AddSingleton(configuration);
-                        });
-                    if (plugin != null)
-                    {
-                        plugin.InitializePlugin(configuration);
-                        if (plugin as IDataSourcePlugin != null)
-                        {
-                            found = true;
-                            var temp = plugin as IDataSourcePlugin;
-                            temp.RefreshItems();
-                            plugins.Add(temp);
-                            break;
-                        }
-                    }
-                }
-                if(!found)
+                    sc.AddSingleton(fileSystem);
+                    sc.AddSingleton(configuration);
+                });
+                if (plugin != null)
                 {
-                    //if we don't find a specified datasource plugin, that is reason to quit.
-                    //otherwise data could be missing from the project and the user would not know.
-                    throw new Exception($"Unable to find plugin {val}, please ensure the name of the plugin and plugin directories in the RoboClerk config file are correct.");
+                    return plugin;
                 }
             }
-            //Since items from multiple plugins may reference each other, we need to update all links now.
-            UpdateAllItemLinks();
+            throw new Exception($"Unable to find plugin {name}, please ensure the name of the plugin and plugin directories in the RoboClerk config file are correct.");
         }
 
-        private void UpdateAllItemLinks()
+        private void LoadPlugins()
         {
-            var itemLinkUpdater = new ItemLinkUpdater(this);
-            itemLinkUpdater.UpdateAllItemLinks(plugins);
-
+            foreach (var name in configuration.DataSourcePlugins)
+            {
+                var plugin = LoadPlugin(name, configuration, pluginLoader, fileSystem);
+                plugin.InitializePlugin(configuration);
+                plugin.RefreshItems();
+                plugins.Add(plugin);
+            }
+            //Since items from multiple plugins may reference each other, we need to update all links now.
+            new ItemLinkUpdater(this).UpdateAllItemLinks(plugins);
         }
 
         public override void RefreshDataSources()

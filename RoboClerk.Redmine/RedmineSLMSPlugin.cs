@@ -3,290 +3,187 @@ using RestSharp;
 using RoboClerk.Core.Configuration;
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
 using System.Linq;
 using System.Net.Http;
-using System.Reflection;
+using System.Text.Json;
 using Tomlyn.Model;
 
 namespace RoboClerk.Redmine
 {
     public interface IRedmineClient
     {
-        // Example methods; expand as needed
-        RestRequest CreateRequest(string resource, Method method);
-        T GetAsync<T>(RestRequest request) where T : new();
+        void Configure(string endpoint, string apiKey);
+        T Get<T>(RestRequest request) where T : new();
     }
 
-    // Concrete implementation using RestSharp
-    public class RestSharpRedmineClient : IRedmineClient
+    public sealed class RestSharpRedmineClient : IRedmineClient, IDisposable
     {
-        private readonly RestClient _client;
+        private RestClient client;
 
-        public RestSharpRedmineClient(string apiEndpoint)
+        public void Configure(string endpoint, string apiKey)
         {
-            _client = new RestClient(apiEndpoint);
+            client?.Dispose();
+            client = new RestClient(endpoint);
+            client.AddDefaultHeader("X-Redmine-API-Key", apiKey);
         }
 
-        public RestRequest CreateRequest(string resource, Method method)
-        {
-            return new RestRequest(resource, method);
-        }
+        public T Get<T>(RestRequest request) where T : new() => client.Get<T>(request);
 
-        public T GetAsync<T>(RestRequest request) where T : new()
-        {
-            // Asynchronous execution wrapped in a synchronous call
-            return _client.GetAsync<T>(request).GetAwaiter().GetResult();
-        }
+        public void Dispose() => client?.Dispose();
     }
 
-    public class RedmineSLMSPlugin : SLMSPluginBase
+    public partial class RedmineSLMSPlugin : SLMSPluginBase, IDataSourcePreview
     {
-        private readonly IRedmineClient _client;
-        private string baseURL = string.Empty;
-        private string apiEndpoint = string.Empty;
-        private string apiKey = string.Empty;
-        private List<string> projectNames = new List<string>();
-        private bool convertTextile = false;
-        private string outputFormat = string.Empty;
-        private ITextileConverter textileConverter = null;
-        private List<string> redmineVersionFields = new List<string>();
-        private List<Version> versions = null;
+        private readonly IRedmineClient client;
+        private readonly Dictionary<string, string> sectionsByTracker = new();
+        private readonly HashSet<string> redmineVersionFields = new();
+        private readonly Dictionary<string, string> versions = new();
+        private string baseURL;
+        private string apiEndpoint;
+        private bool connectionConfigured;
+        private string[] projectNames;
+        private ITextileConverter textileConverter;
+        private RedmineFieldMappings fieldMappings;
 
-        public RedmineSLMSPlugin(IFileProviderPlugin fileSystem, IRedmineClient client)
-            : base(fileSystem)
+        public RedmineSLMSPlugin(IFileProviderPlugin fileSystem, IRedmineClient client) : base(fileSystem)
         {
-            logger.Debug("Redmine SLMS plugin created");
-            SetBaseParam();
-            _client = client;
-        }
-
-        public RedmineSLMSPlugin(IFileProviderPlugin fileSystem)
-            : base(fileSystem)
-        {
-            SetBaseParam();
-            //only used to configure services
-        }
-
-        private void SetBaseParam()
-        {
-            name = "RedmineSLMSPlugin";
+            name = nameof(RedmineSLMSPlugin);
             description = "A plugin that can interrogate Redmine via its REST API to retrieve information needed by RoboClerk to create documentation.";
+            this.client = client;
         }
 
-        public override void InitializePlugin(IConfiguration configuration)
-        {
-            logger.Info("Initializing the Redmine SLMS Plugin");
-            base.InitializePlugin(configuration);
-            try
-            {
-                TomlTable config = GetConfigurationTable(configuration.PluginConfigDir, $"{name}.toml");
-                apiEndpoint = configuration.ConfigOverrideOrDefault("RedmineAPIEndpoint", GetObjectForKey<string>(config, "RedmineAPIEndpoint", true));
-                apiKey = configuration.ConfigOverrideOrDefault("RedmineAPIKey", GetObjectForKey<string>(config, "RedmineAPIKey", true));
-                var subPrj = GetObjectForKey<TomlArray>(config, "RedmineProjects", true);
-                foreach (var o in subPrj)
-                {
-                    projectNames.Add((string)o);
-                }
-                baseURL = configuration.ConfigOverrideOrDefault("RedmineBaseURL", GetObjectForKey<string>(config, "RedmineBaseURL", false));
-                convertTextile = configuration.ConfigOverrideOrDefault("ConvertTextile", GetObjectForKey<bool>(config, "ConvertTextile", false)?"TRUE":"FALSE").ToUpper() == "TRUE";
-                if(convertTextile) 
-                {
-                    outputFormat = configuration.OutputFormat.ToUpper();
-                    if (outputFormat == "HTML" || outputFormat == "DOCX")
-                    {
-                        textileConverter = new TextileToHTMLConverter();
-                    }
-                    else if (outputFormat == "ASCIIDOC")
-                    {
-                        textileConverter = new TextileToAsciiDocConverter();
-                    }
-                    else
-                    {
-                        throw new Exception($"Unknown output format specified in configuration file: {outputFormat}");
-                    }
-                }
-                if (config.ContainsKey("VersionCustomFields"))
-                {
-                    //this is needed specifically for Redmine because we cannot via the API figure out if a custom field is of type "version"
-                    //without having admin rights. 
-                    TomlTable versionCustomFields = (TomlTable)config["VersionCustomFields"];
-                    foreach (var field in versionCustomFields)
-                    {
-                        foreach (var fieldValue in (TomlArray)field.Value)
-                        {
-                            redmineVersionFields.Add((string)fieldValue);
-                        }
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                logger.Error($"Error reading configuration file for {name}.");
-                logger.Error(e);
-                throw new Exception($"The {name} could not read its configuration. Aborting...");
-            }
-        }
+        // Used by the plugin loader to register services before resolving the plugin.
+        public RedmineSLMSPlugin(IFileProviderPlugin fileSystem) : this(fileSystem, new RestSharpRedmineClient()) { }
 
         public override void ConfigureServices(IServiceCollection services)
         {
-            services.AddTransient<IRedmineClient>(provider => {
-                var configuration = provider.GetRequiredService<IConfiguration>();
-                TomlTable config = GetConfigurationTable(configuration.PluginConfigDir, $"{name}.toml");
-                string apiEndpoint = configuration.ConfigOverrideOrDefault("RedmineAPIEndpoint", GetObjectForKey<string>(config, "RedmineAPIEndpoint", true)
-                );
-                return new RestSharpRedmineClient(apiEndpoint);
-            });
-            services.AddTransient(this.GetType());
+            services.AddTransient<IRedmineClient, RestSharpRedmineClient>();
+            base.ConfigureServices(services);
         }
 
-        private List<string> GetTrackerList()
+        protected override void ConfigureSource(IConfiguration configuration, TomlTable config)
         {
-            var result = new List<string> { PrsConfig.Name, SrsConfig.Name, TcConfig.Name,
-                                            BugConfig.Name, RiskConfig.Name, SoupConfig.Name,
-                                            DocConfig.Name, CntConfig.Name };
-            result.RemoveAll(x => x == string.Empty);
-            return result;
+            logger.Info("Initializing the Redmine SLMS plugin");
+            fieldMappings = new RedmineFieldMappings(config, configuration);
+            sectionsByTracker.Clear();
+            foreach (var (section, tracker) in Trackers)
+            {
+                if (!string.IsNullOrEmpty(tracker.Name))
+                {
+                    sectionsByTracker.TryAdd(tracker.Name, section);
+                }
+            }
+
+            projectNames = GetObjectForKey<TomlArray>(config, "RedmineProjects", true).Cast<string>().ToArray();
+            baseURL = configuration.ConfigOverrideOrDefault("RedmineBaseURL", GetObjectForKey<string>(config, "RedmineBaseURL", false));
+            string convert = configuration.ConfigOverrideOrDefault("ConvertTextile", GetObjectForKey<bool>(config, "ConvertTextile", false).ToString());
+            textileConverter = !string.Equals(convert, "true", StringComparison.OrdinalIgnoreCase) ? null : configuration.OutputFormat.ToUpperInvariant() switch
+            {
+                "HTML" or "DOCX" => new TextileToHTMLConverter(),
+                "ASCIIDOC" => new TextileToAsciiDocConverter(),
+                _ => throw new FormatException($"Unknown output format specified in configuration file: {configuration.OutputFormat}")
+            };
+
+            // Redmine doesn't expose the type of custom version fields to non-admin users.
+            redmineVersionFields.Clear();
+            if (config.TryGetValue("VersionCustomFields", out var versionFields))
+            {
+                foreach (var labels in ((TomlTable)versionFields).Values)
+                {
+                    redmineVersionFields.UnionWith(((TomlArray)labels).Cast<string>());
+                }
+            }
+
+            apiEndpoint = configuration.ConfigOverrideOrDefault("RedmineAPIEndpoint", GetObjectForKey<string>(config, "RedmineAPIEndpoint", true));
+            string apiKey = configuration.ConfigOverrideOrDefault("RedmineAPIKey", GetObjectForKey<string>(config, "RedmineAPIKey", true));
+            connectionConfigured = !string.IsNullOrWhiteSpace(apiEndpoint) && !string.IsNullOrWhiteSpace(apiKey);
+            if (connectionConfigured)
+            {
+                client.Configure(apiEndpoint, apiKey);
+            }
         }
 
         public override void RefreshItems()
         {
-            if (apiEndpoint == string.Empty || apiKey == string.Empty)
+            if (!connectionConfigured)
             {
                 throw new Exception("No API endpoint or API key provided in configuration file.");
             }
             ClearAllItems();
-
-            logger.Debug($"Retrieving the issues from the redmine server...");
-            var redmineIssues = PullAllIssuesFromServer(GetTrackerList());
-            List<string> retrievedIDs = new List<string>();
-
-            foreach (var redmineIssue in redmineIssues)
+            try
             {
-                if (ignoreList.Contains(redmineIssue.Status.Name))
+                ReadItemsFromRedmine();
+            }
+            catch
+            {
+                ClearAllItems();
+                throw;
+            }
+        }
+
+        private void ReadItemsFromRedmine()
+        {
+            var issues = PullAllIssuesFromServer();
+            foreach (var group in issues.GroupBy(issue => issue.Tracker.Name))
+            {
+                if (sectionsByTracker.TryGetValue(group.Key, out var section))
                 {
-                    logger.Debug($"Ignoring redmine issue {redmineIssue.Id}");
-                    continue;
-                }
-                retrievedIDs.Add(redmineIssue.Id.ToString());
-                if (redmineIssue.Tracker.Name == PrsConfig.Name)
-                {
-                    logger.Debug($"System level requirement found: {redmineIssue.Id}");
-                    var req = CreateRequirement(redmineIssues, redmineIssue, RequirementType.SystemRequirement);
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, PrsConfig, out reason))
-                    {
-                        systemRequirements.Add(req);
-                    }
-                    else
-                    {                      
-                        eliminatedSystemRequirements.Add(new EliminatedRequirementItem(req, reason, EliminationReason.FilteredOut));
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == SrsConfig.Name)
-                {
-                    logger.Debug($"Software level requirement found: {redmineIssue.Id}");
-                    var req = CreateRequirement(redmineIssues, redmineIssue, RequirementType.SoftwareRequirement);
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, SrsConfig, out reason))
-                    {
-                        softwareRequirements.Add(req);
-                    }
-                    else
-                    {
-                        eliminatedSoftwareRequirements.Add(new EliminatedRequirementItem(req, reason, EliminationReason.FilteredOut));
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == DocConfig.Name)
-                {
-                    logger.Debug($"Documentation item found: {redmineIssue.Id}");
-                    var req = CreateRequirement(redmineIssues, redmineIssue, RequirementType.DocumentationRequirement);
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, DocConfig, out reason))
-                    {
-                        documentationRequirements.Add(req);
-                    }
-                    else
-                    {
-                        eliminatedDocumentationRequirements.Add(new EliminatedRequirementItem(req, reason, EliminationReason.FilteredOut));
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == TcConfig.Name)
-                {
-                    logger.Debug($"Testcase found: {redmineIssue.Id}");
-                    var tc = CreateTestCase(redmineIssues, redmineIssue);
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, TcConfig, out reason))
-                    {
-                        testCases.Add(tc);
-                    }
-                    else
-                    {
-                        eliminatedSoftwareSystemTests.Add(new EliminatedSoftwareSystemTestItem(tc, reason, EliminationReason.FilteredOut));
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == BugConfig.Name)
-                {
-                    logger.Debug($"Bug item found: {redmineIssue.Id}");
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, BugConfig, out reason))
-                    {
-                        anomalies.Add(CreateBug(redmineIssue));
-                    }
-                    else
-                    {
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == RiskConfig.Name)
-                {
-                    logger.Debug($"Risk item found: {redmineIssue.Id}");
-                    var risk = CreateRisk(redmineIssues, redmineIssue);
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, RiskConfig, out reason))
-                    {
-                        risks.Add(risk);
-                    }
-                    else
-                    {
-                        eliminatedRisks.Add(new EliminatedRiskItem(risk, reason, EliminationReason.FilteredOut));
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == SoupConfig.Name)
-                {
-                    logger.Debug($"SOUP item found: {redmineIssue.Id}");
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, SoupConfig, out reason))
-                    {
-                        soup.Add(CreateSOUP(redmineIssue));
-                    }
-                    else
-                    {
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
-                }
-                else if (redmineIssue.Tracker.Name == CntConfig.Name)
-                {
-                    logger.Debug($"DocContent item found: {redmineIssue.Id}");
-                    string reason;
-                    if (!ShouldIgnoreIssue(redmineIssue, CntConfig, out reason))
-                    {
-                        docContents.Add(CreateDocContent(redmineIssue));
-                    }
-                    else
-                    {
-                        retrievedIDs.Remove(redmineIssue.Id.ToString());
-                    }
+                    fieldMappings.WarnAboutMissingFields(section, group.Key, group, logger);
                 }
             }
+
+            var retrievedIDs = new List<string>();
+            foreach (var issue in issues)
+            {
+                if (ignoreList.Contains(issue.Status?.Name) || !sectionsByTracker.TryGetValue(issue.Tracker.Name, out var section))
+                {
+                    continue;
+                }
+
+                bool filtered = ShouldIgnoreIssue(issue, Trackers[section], out string reason);
+                // Only requirements, tests and risks are retained for the elimination report.
+                if (filtered && section is "Anomaly" or "SOUP" or "DocContent")
+                {
+                    continue;
+                }
+
+                var item = CreateItem(section, issue, issues);
+                if (!filtered)
+                {
+                    retrievedIDs.Add(item.ItemID);
+                }
+                switch (item)
+                {
+                    case RequirementItem requirement:
+                        var (included, excluded) = requirement.TypeOfRequirement switch
+                        {
+                            RequirementType.SystemRequirement => (systemRequirements, eliminatedSystemRequirements),
+                            RequirementType.SoftwareRequirement => (softwareRequirements, eliminatedSoftwareRequirements),
+                            RequirementType.DocumentationRequirement => (documentationRequirements, eliminatedDocumentationRequirements),
+                            _ => throw new InvalidOperationException($"Unknown requirement type {section}.")
+                        };
+                        if (filtered)
+                            excluded.Add(new EliminatedRequirementItem(requirement, reason, EliminationReason.FilteredOut));
+                        else
+                            included.Add(requirement);
+                        break;
+                    case SoftwareSystemTestItem test when filtered:
+                        eliminatedSoftwareSystemTests.Add(new EliminatedSoftwareSystemTestItem(test, reason, EliminationReason.FilteredOut));
+                        break;
+                    case RiskItem risk when filtered:
+                        eliminatedRisks.Add(new EliminatedRiskItem(risk, reason, EliminationReason.FilteredOut));
+                        break;
+                    case SoftwareSystemTestItem test: testCases.Add(test); break;
+                    case RiskItem risk: risks.Add(risk); break;
+                    case AnomalyItem anomaly: anomalies.Add(anomaly); break;
+                    case SOUPItem component: soup.Add(component); break;
+                    case DocContentItem content: docContents.Add(content); break;
+                }
+            }
+
             RemoveAllItemsNotLinked(retrievedIDs);
             RemoveIgnoredLinks(retrievedIDs); //go over all items and remove any links to ignored items
-            if (outputFormat == "ASCIIDOC")
+            if (textileConverter is TextileToAsciiDocConverter)
             {
                 ScrubItemContents(); //go over all relevant items and escape any | characters as that messes with the asciidoc output
             }
@@ -376,57 +273,65 @@ namespace RoboClerk.Redmine
             TrimLinkedItems(soup, retrievedIDs);
             TrimLinkedItems(docContents, retrievedIDs);
         }
-        protected SoftwareSystemTestItem CreateTestCase(List<RedmineIssue> issues, RedmineIssue redmineItem)
+
+        private LinkedItem CreateItem(string section, RedmineIssue issue, IReadOnlyList<RedmineIssue> issues, DataSourcePreviewItem preview = null)
+        {
+            var fields = fieldMappings.ForIssue(section, issue, preview);
+            LinkedItem item = section switch
+            {
+                "SoftwareSystemTest" => CreateTestCase(issues, issue, fields),
+                "Anomaly" => CreateBug(issue, fields),
+                "Risk" => CreateRisk(issue, fields, preview),
+                "SOUP" => CreateSOUP(issue, fields),
+                "DocContent" => CreateDocContent(issue, fields),
+                _ => CreateRequirement(issues, issue, Enum.Parse<RequirementType>(section), fields)
+            };
+            if (preview != null)
+            {
+                preview.SuggestedConfiguration = fields.SuggestedConfiguration;
+            }
+            return item;
+        }
+
+        private void SetCommonIssueFields(Item item, RedmineIssue issue, RedmineIssueFields fields)
+        {
+            item.ItemID = issue.Id.ToString();
+            if (!string.IsNullOrEmpty(baseURL))
+            {
+                item.Link = new Uri($"{baseURL}{item.ItemID}");
+            }
+
+            item.ItemProject = fields.Text("project");
+            item.ItemStatus = fields.Text("status");
+            item.ItemTargetVersion = fields.Text("target_version");
+            item.ItemRevision = fields.Text("revision");
+            item.ItemLastUpdated = fields.Read<DateTime?>("last_updated", field => field.ReadDate(), null) ?? DateTime.MinValue;
+        }
+
+        private string ConvertText(string text) => textileConverter?.Convert(text) ?? text;
+
+        private SoftwareSystemTestItem CreateTestCase(IReadOnlyList<RedmineIssue> issues, RedmineIssue redmineItem, RedmineIssueFields fields)
         {
             logger.Debug($"Creating test case item: {redmineItem.Id}");
-            SoftwareSystemTestItem resultItem = new SoftwareSystemTestItem();
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString();
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            resultItem.TestCaseState = redmineItem.Status.Name ?? string.Empty;
-            resultItem.ItemTitle = redmineItem.Subject ?? string.Empty;
-            if (redmineItem.FixedVersion != null)
+            var resultItem = new SoftwareSystemTestItem();
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.TestCaseState = resultItem.ItemStatus;
+            resultItem.ItemTitle = fields.Text("title");
+            var steps = fields.Read("test_steps", field => SoftwareSystemTestItem.GetTestSteps(
+                ConvertText(field.ReadSingleText("a single block of test step text"))), new List<TestStep>());
+            foreach (var step in steps)
             {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
+                resultItem.AddTestCaseStep(step);
             }
-            if (baseURL != "")
+            string method = fields.Read("test_method", field => field.ReadTestMethod(), "Manual");
+            resultItem.TestCaseAutomated = method is "Automated" or "Unit Tested";
+            resultItem.TestCaseToUnitTest = method == "Unit Tested";
+            var identifiers = fields.Read("identifier", field =>
+                field.ReadSingleText("a comma-separated string of unit test identifiers")
+                    .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), Array.Empty<string>());
+            foreach (var id in identifiers)
             {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
-            logger.Debug($"Getting test steps for item: {redmineItem.Id}");
-            string itemDescription = redmineItem.Description ?? string.Empty;
-            var testCaseSteps = SoftwareSystemTestItem.GetTestSteps(convertTextile ? textileConverter.Convert(itemDescription) : itemDescription);
-            foreach (var testCaseStep in testCaseSteps)
-            {
-                resultItem.AddTestCaseStep(testCaseStep);
-            }
-            resultItem.TestCaseAutomated = false;
-            if (redmineItem.CustomFields != null)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Value != null)
-                    {
-                        var value = (System.Text.Json.JsonElement)field.Value;
-                        if (field.Name == "Test Method")
-                        {
-                            resultItem.TestCaseAutomated = (value.GetString() == "Automated") || (value.GetString() == "Unit Tested");
-                            resultItem.TestCaseToUnitTest = (value.GetString() == "Unit Tested");
-                        }
-                        if (field.Name == "Identifier") //check if this test case is being kicked to the unit test plan
-                        {
-                            string values = value.GetString();
-                            var unitTests = values.Split(',');
-                            foreach(var unitTest in unitTests)
-                            {
-                                resultItem.KickToUnitTest(unitTest.Trim());
-                            }
-                        }
-                    }
-                }
+                resultItem.KickToUnitTest(id);
             }
 
             AddLinksToItem(redmineItem, resultItem);
@@ -446,426 +351,201 @@ namespace RoboClerk.Redmine
             return resultItem;
         }
 
-        protected DocContentItem CreateDocContent(RedmineIssue redmineItem)
+        private DocContentItem CreateDocContent(RedmineIssue redmineItem, RedmineIssueFields fields)
         {
             logger.Debug($"Creating DocContent item: {redmineItem.Id}");
-            DocContentItem resultItem = new DocContentItem();
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString();
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            string itemDescription = redmineItem.Description.ToString();
-            resultItem.DocContent = convertTextile?textileConverter.Convert(itemDescription):itemDescription;
-            if (redmineItem.FixedVersion != null)
-            {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
-            }
-            if (baseURL != "")
-            {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
-
-            if (redmineItem.CustomFields.Count != 0)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Name == "Functional Area" && field.Value != null)
-                    {
-                        resultItem.ItemCategory = ((System.Text.Json.JsonElement)field.Value).GetString();
-                    }
-                }
-            }
+            var resultItem = new DocContentItem();
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.DocContent = fields.Read("content", field => ConvertText(field.ReadText()), string.Empty);
+            resultItem.ItemCategory = fields.Text("category");
             AddLinksToItem(redmineItem, resultItem);
             return resultItem;
         }
 
-        protected SOUPItem CreateSOUP(RedmineIssue redmineItem)
+        private SOUPItem CreateSOUP(RedmineIssue redmineItem, RedmineIssueFields fields)
         {
             logger.Debug($"Creating SOUP item: {redmineItem.Id}");
-            SOUPItem resultItem = new SOUPItem();
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString();
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            resultItem.SOUPName = redmineItem.Subject ?? string.Empty;
-            if (redmineItem.FixedVersion != null)
-            {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
-            }
-            if (baseURL != "")
-            {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
-            if (redmineItem.CustomFields != null)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Value == null)
-                    {
-                        continue;
-                    }
-                    var value = (System.Text.Json.JsonElement)field.Value;
-                    if (field.Name == "Version")
-                    {
-                        resultItem.SOUPVersion = value.GetString();
-                    }
-                    if (field.Name == "Linked Library")
-                    {
-                        resultItem.SOUPLinkedLib = value.GetString().Contains("1"); //this is how custom boolean fields store their value (1/0)
-                    }
-                    if (field.Name == "SOUP Detailed Description")
-                    {
-                        string detailedDescription = value.GetString();
-                        resultItem.SOUPDetailedDescription = convertTextile ? textileConverter.Convert(detailedDescription) : detailedDescription;
-                    }
-                    else if (field.Name == "Performance Critical?")
-                    {
-                        resultItem.SOUPPerformanceCritical = !value.GetString().Contains("is not");
-                        resultItem.SOUPPerformanceCriticalText = value.GetString();
-                    }
-                    else if (field.Name == "CyberSecurity Critical?")
-                    {
-                        resultItem.SOUPCybersecurityCritical = !value.GetString().Contains("is not");
-                        resultItem.SOUPCybersecurityCriticalText = value.GetString();
-                    }
-                    else if (field.Name == "Anomaly List Examination")
-                    {
-                        resultItem.SOUPAnomalyListDescription = value.GetString();
-                    }
-                    else if (field.Name == "Installed by end user?")
-                    {
-                        resultItem.SOUPInstalledByUser = !value.GetString().Contains("No");
-                        resultItem.SOUPInstalledByUserText = value.GetString();
-                    }
-                    else if (field.Name == "End user training")
-                    {
-                        resultItem.SOUPEnduserTraining = value.GetString();
-                    }
-                    else if (field.Name == "SOUP License")
-                    {
-                        resultItem.SOUPLicense = value.GetString();
-                    }
-                    else if (field.Name == "Manufacturer")
-                    {
-                        resultItem.SOUPManufacturer = value.GetString();
-                    }
-                }
-            }
+            var resultItem = new SOUPItem();
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.SOUPName = fields.Text("name");
+            resultItem.SOUPVersion = fields.Text("version");
+            resultItem.SOUPLinkedLib = fields.Read("linked_library", field => field.ReadBoolean(), false);
+            resultItem.SOUPDetailedDescription = fields.Read("detailed_description", field => ConvertText(field.ReadText()), string.Empty);
+            var performance = fields.Read("performance_critical", field => field.ReadExplanation("is not"), new RedmineExplanation("", true));
+            resultItem.SOUPPerformanceCriticalText = performance.Text;
+            resultItem.SOUPPerformanceCritical = performance.Applies;
+            var cybersecurity = fields.Read("cybersecurity_critical", field => field.ReadExplanation("is not"), new RedmineExplanation("", true));
+            resultItem.SOUPCybersecurityCriticalText = cybersecurity.Text;
+            resultItem.SOUPCybersecurityCritical = cybersecurity.Applies;
+            resultItem.SOUPAnomalyListDescription = fields.Text("anomaly_list_examination");
+            var installed = fields.Read("installed_by_end_user", field => field.ReadExplanation("No"), new RedmineExplanation("", false));
+            resultItem.SOUPInstalledByUserText = installed.Text;
+            resultItem.SOUPInstalledByUser = installed.Applies;
+            resultItem.SOUPEnduserTraining = fields.Text("end_user_training");
+            resultItem.SOUPLicense = fields.Text("license");
+            resultItem.SOUPManufacturer = fields.Text("manufacturer");
             AddLinksToItem(redmineItem, resultItem);
             return resultItem;
         }
 
-        protected AnomalyItem CreateBug(RedmineIssue redmineItem)
+        private AnomalyItem CreateBug(RedmineIssue redmineItem, RedmineIssueFields fields)
         {
             logger.Debug($"Creating bug item: {redmineItem.Id}");
-            AnomalyItem resultItem = new AnomalyItem();
-
-            if (redmineItem.AssignedTo != null)
-            {
-                resultItem.AnomalyAssignee = redmineItem.AssignedTo.Name;
-            }
-            else
-            {
-                resultItem.AnomalyAssignee = string.Empty;
-            }
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            resultItem.AnomalyJustification = string.Empty;
-            resultItem.AnomalySeverity = string.Empty;
-            if (redmineItem.CustomFields.Count != 0)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Value == null)
-                    {
-                        continue;
-                    }
-                    var value = ((System.Text.Json.JsonElement)field.Value).ToString();
-
-                    switch (field.Name)
-                    {
-                        case "Justification": resultItem.AnomalyJustification = value; break;
-                        case "Severity": resultItem.AnomalySeverity = value; break;
-                    }
-                }
-            }
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString();
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            resultItem.AnomalyState = redmineItem.Status.Name ?? string.Empty;
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            resultItem.ItemTitle = redmineItem.Subject ?? string.Empty;
-            resultItem.AnomalyDetailedDescription = redmineItem.Description ?? String.Empty;
-            if (redmineItem.FixedVersion != null)
-            {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
-            }
-            if (baseURL != "")
-            {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
+            var resultItem = new AnomalyItem();
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.AnomalyAssignee = fields.Text("assignee");
+            resultItem.AnomalyState = resultItem.ItemStatus;
+            resultItem.ItemTitle = fields.Text("title");
+            resultItem.AnomalyDetailedDescription = fields.Text("description");
+            resultItem.AnomalyJustification = fields.Text("justification");
+            resultItem.AnomalySeverity = fields.Text("severity");
             AddLinksToItem(redmineItem, resultItem);
-
             return resultItem;
         }
 
-        protected RiskItem CreateRisk(List<RedmineIssue> issues, RedmineIssue redmineItem)
+        private RiskItem CreateRisk(RedmineIssue redmineItem, RedmineIssueFields fields, DataSourcePreviewItem preview)
         {
             logger.Debug($"Creating risk item: {redmineItem.Id}");
-            RiskItem resultItem = new RiskItem();
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemCategory = "Unknown";
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            if (baseURL != "")
-            {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
-            if (redmineItem.CustomFields.Count != 0)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Value == null)
-                    {
-                        continue;
-                    }
-                    var value = ((System.Text.Json.JsonElement)field.Value).ToString();
-
-                    switch (field.Name)
-                    {
-                        case "Risk Type": resultItem.ItemCategory = value; break;
-                        case "Risk": resultItem.RiskPrimaryHazard = value; break;
-                        case "Hazard Severity": resultItem.RiskSeverityScore = (value != string.Empty ? int.Parse(value.Split('-')[0]) : int.MaxValue); break; //need to ensure default is int maxvalue for safety
-                        case "Hazard Probability": resultItem.RiskOccurenceScore = (value != string.Empty ? int.Parse(value.ToString().Split('-')[0]) : int.MaxValue); break;
-                        case "Hazard Detectability": resultItem.RiskDetectabilityScore = (value != string.Empty ? int.Parse(value.ToString().Split('-')[0]) : int.MaxValue); break;
-                        case "Residual Probability": resultItem.RiskModifiedOccScore = (value != string.Empty ? int.Parse(value.Split('-')[0]) : int.MaxValue); break;
-                        case "Residual Detectability": resultItem.RiskModifiedDetScore = (value != string.Empty ? int.Parse(value.Split('-')[0]) : int.MaxValue); break;
-                        case "Risk Control Category": resultItem.RiskControlMeasureType = (value != string.Empty ? value.Split('\t')[0] : string.Empty); break;
-                        case "Detection Method": resultItem.RiskMethodOfDetection = value; break;
-                    }
-                }
-            }
+            var resultItem = new RiskItem();
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.RiskFailureMode = fields.Text("failure_mode");
+            resultItem.RiskCauseOfFailure = fields.Text("cause_of_failure");
+            resultItem.ItemCategory = fields.Text("category", "Unknown");
+            resultItem.RiskPrimaryHazard = fields.Text("primary_hazard");
+            resultItem.RiskSeverityScore = fields.Score("severity");
+            resultItem.RiskOccurenceScore = fields.Score("probability");
+            resultItem.RiskDetectabilityScore = fields.Score("detectability");
+            resultItem.RiskModifiedOccScore = fields.Score("residual_probability");
+            resultItem.RiskModifiedDetScore = fields.Score("residual_detectability");
+            resultItem.RiskControlMeasureType = fields.Read("control_category",
+                field => field.ReadSingleValue("a single risk control category").Split('\t')[0], string.Empty);
+            resultItem.RiskMethodOfDetection = fields.Text("detection_method");
             AddLinksToItem(redmineItem, resultItem);
-            int nrOfResults = 0;
-            if ((nrOfResults = resultItem.LinkedItems.Where(x => x.LinkType == ItemLinkType.Related).Count()) > 1)
+            Lazy<RedmineIssue> control = null;
+            var links = resultItem.LinkedItems.Where(link => link.LinkType == ItemLinkType.Related).ToList();
+            if (links.Count > 1)
             {
-                logger.Error($"Expected 1 related link for risk item \"{resultItem.ItemID}\". Multiple related items linked. Please check the item in Redmine.");
-                throw new Exception($"Only a single related link to risk item \"{resultItem.ItemID}\" allowed. Cannot determine if traceability to risk item is correct.");
-            }
-            else if (nrOfResults == 1)
-            {
-                ItemLink link = resultItem.LinkedItems.Where(x => x.LinkType == ItemLinkType.Related).First();
-                if (link != null)
+                string message = $"Only a single related link to risk item \"{resultItem.ItemID}\" allowed. Cannot determine if traceability to risk item is correct.";
+                if (preview == null)
                 {
-                    link.LinkType = ItemLinkType.RiskControl;
-                    var issue = GetIssue(int.Parse(link.TargetID));
-
-                    if (issue != null)
-                    {
-                        resultItem.RiskControlMeasure = issue.Subject;
-                        resultItem.RiskControlImplementation = issue.Description;
-                    }
-                    else
-                    {
-                        logger.Warn($"RoboClerk is unable the find the Redmine ticket {link.TargetID} that is linked to Risk tracker item {resultItem.ItemID}. Please check the risk tracker item in Redmine and its related issue.");
-                    }
+                    logger.Error(message);
+                    throw new Exception(message);
                 }
+                preview.Diagnostics.Add(new PreviewDiagnostic(PreviewStatus.Error, message));
             }
-            resultItem.RiskFailureMode = redmineItem.Subject ?? String.Empty;
-            resultItem.RiskCauseOfFailure = redmineItem.Description ?? String.Empty;
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString() ?? String.Empty;
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            if (redmineItem.FixedVersion != null)
+            else if (links.Count == 1)
             {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
+                var link = links[0];
+                link.LinkType = ItemLinkType.RiskControl;
+                int controlId = int.Parse(link.TargetID);
+                control = new Lazy<RedmineIssue>(() =>
+                {
+                    if (preview != null)
+                    {
+                        return GetPreviewIssue(controlId, preview, linked: true);
+                    }
+                    var ticket = GetIssue(controlId);
+                    if (ticket == null)
+                    {
+                        logger.Warn($"Redmine ticket {controlId} linked to risk {resultItem.ItemID} could not be found. Check the related issue and access permissions.");
+                    }
+                    return ticket;
+                });
             }
-
+            resultItem.RiskControlMeasure = fields.Text("control_measure", control: control);
+            resultItem.RiskControlImplementation = fields.Text("control_implementation", control: control);
             return resultItem;
         }
 
-        private ItemLinkType GetLinkType(Relation rel)
+        private static void AddLinksToItem(RedmineIssue issue, LinkedItem item)
         {
-            switch (rel.RelationType)
+            if (issue.Parent != null)
             {
-                case "relates": return ItemLinkType.Related;
-                default: return ItemLinkType.None;
+                item.AddLinkedItem(new ItemLink(issue.Parent.Id.ToString(), ItemLinkType.Parent));
             }
-        }
-
-        private void AddLinksToItem(RedmineIssue redmineItem, LinkedItem resultItem)
-        {
-            if (redmineItem.Parent != null)
+            foreach (var relation in issue.Relations ?? [])
             {
-                resultItem.AddLinkedItem(new ItemLink(redmineItem.Parent.Id.ToString(), ItemLinkType.Parent));
-            }
-            if (redmineItem.Relations.Count != 0)
-            {
-                foreach (var relation in redmineItem.Relations)
+                if (relation.RelationType == "relates")
                 {
-                    ItemLinkType lt = GetLinkType(relation);
-                    if (lt != ItemLinkType.None)
-                    {
-                        if (relation.IssueId != redmineItem.Id)
-                        {
-                            resultItem.AddLinkedItem(new ItemLink(relation.IssueId.ToString(), lt));
-                        }
-                        else
-                        {
-                            resultItem.AddLinkedItem(new ItemLink(relation.IssueToId.ToString(), lt));
-                        }
-                    }
+                    int target = relation.IssueId == issue.Id ? relation.IssueToId : relation.IssueId;
+                    item.AddLinkedItem(new ItemLink(target.ToString(), ItemLinkType.Related));
                 }
             }
         }
 
-        private string ConvertValue(bool version, string value)
-        {
-            if (!version)
-                return value;
-            foreach( var rmVersion in versions )
-            {
-                if (rmVersion.Id.ToString() == value)
-                {
-                    return rmVersion.Name;
-                }
-            }
-            return value;
-        }
-
-        protected bool ShouldIgnoreIssue(RedmineIssue redmineItem, TruthItemConfig config, out string reason)
+        private bool ShouldIgnoreIssue(RedmineIssue redmineItem, TruthItemConfig config, out string reason)
         {
             reason = string.Empty;
-            if (!config.Filtered)
+            if (!config.Filtered || !HasFilters)
                 return false;
 
-            var properties = redmineItem.GetType().GetProperties();
-            foreach (var property in properties)
+            // Filters use the original issue property names and raw values, independently of document mappings.
+            foreach (var property in typeof(RedmineIssue).GetProperties())
             {
-                if (property.Name != "CustomFields" &&
-                    property.Name != "EstimatedHours" &&
-                    property.Name != "Relations")
+                if (property.Name is nameof(RedmineIssue.CustomFields) or nameof(RedmineIssue.EstimatedHours)
+                    or nameof(RedmineIssue.Relations) or nameof(RedmineIssue.Category))
                 {
-                    HashSet<string> values = new HashSet<string>();
-                    var value = property.GetValue(redmineItem);
-                    if (value != null)
-                    {
-                        if (value is string || value is int || value is bool)
-                        {
-                            values.Add(value.ToString());
-                        }
-                        else if (value is DateTime date)
-                        {
-                            values.Add(date.ToString("MM-dd-yyyy"));
-                        }
-                        else
-                        {
-                            PropertyInfo nameProperty = value.GetType().GetProperty("Name");
-                            if (nameProperty != null && nameProperty.PropertyType == typeof(string))
-                            {
-                                values.Add(nameProperty.GetValue(value) as string);
-                            }
-                        }
-                        if (!IncludeItem(property.Name, values))
-                        {
-                            reason = $"Item does not match inclusion filter for \"{property.Name}\" with value \"{String.Join(", ", values)}\"";
-                            logger.Warn($"Ignoring {redmineItem.Tracker.Name} item {redmineItem.Id} due to \"{property.Name}\" not matching inclusion filter.");
-                            return true;
-                        }
-                        if (ExcludeItem(property.Name, values))
-                        {
-                            reason = $"Item matches exclusion filter for \"{property.Name}\" with value \"{String.Join(", ", values)}\"";
-                            logger.Warn($"Ignoring {redmineItem.Tracker.Name} item {redmineItem.Id} due to \"{property.Name}\" matching exclusion filter.");
-                            return true;
-                        }
-                    }
+                    continue;
+                }
+                var value = property.GetValue(redmineItem);
+                string text = value switch
+                {
+                    string or int or bool => value.ToString(),
+                    DateTime date => date.ToString("MM-dd-yyyy"),
+                    null when property.Name == nameof(RedmineIssue.DoneRatio) => "0",
+                    null when property.Name == nameof(RedmineIssue.IsPrivate) => bool.FalseString,
+                    _ => value?.GetType().GetProperty("Name")?.GetValue(value) as string
+                };
+                if (text != null && Filtered(property.Name, [text], out reason))
+                {
+                    return true;
                 }
             }
-            if (redmineItem.CustomFields.Count != 0)
+
+            foreach (var field in redmineItem.CustomFields ?? [])
             {
-                foreach (var field in redmineItem.CustomFields)
+                if (field.Value is not JsonElement value)
                 {
-                    if (field.Value != null)
-                    {
-                        bool versionField = redmineVersionFields.Contains(field.Name);
-                        HashSet<string> values = new HashSet<string>();
-                        if (field.Multiple)
-                        {
-                            foreach (var value in (System.Text.Json.JsonElement.ArrayEnumerator)field.Value)
-                            {
-                                values.Add(ConvertValue(versionField, value.ToString()));
-                            }
-                        }
-                        else
-                        {
-                            values.Add(ConvertValue(versionField, ((System.Text.Json.JsonElement)field.Value).GetString()));
-                        }
-                        if (!IncludeItem(field.Name, values))
-                        {
-                            reason = $"Item does not match inclusion filter for custom field \"{field.Name}\" with value \"{String.Join(", ", values)}\"";
-                            logger.Warn($"Ignoring {redmineItem.Tracker.Name} item {redmineItem.Id} due to \"{field.Name}\" not matching inclusion filter.");
-                            return true;
-                        }
-                        if (ExcludeItem(field.Name, values))
-                        {
-                            reason = $"Item matches exclusion filter for custom field \"{field.Name}\" with value \"{String.Join(", ", values)}\"";
-                            logger.Warn($"Ignoring {redmineItem.Tracker.Name} item {redmineItem.Id} due to \"{field.Name}\" matching exclusion filter.");
-                            return true;
-                        }
-                    }
+                    continue;
+                }
+                IEnumerable<JsonElement> selections = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+                bool versionField = redmineVersionFields.Contains(field.Name);
+                var values = selections.Select(selection => selection.ValueKind == JsonValueKind.Null ? null : selection.ToString())
+                    .Select(text => versionField && text != null ? versions.GetValueOrDefault(text, text) : text)
+                    .ToHashSet();
+                if (Filtered(field.Name, values, out reason))
+                {
+                    return true;
                 }
             }
             return false;
+
+            bool Filtered(string name, HashSet<string> values, out string message)
+            {
+                if (!IncludeItem(name, values))
+                    message = $"Item does not match inclusion filter for \"{name}\" with value \"{string.Join(", ", values)}\"";
+                else if (ExcludeItem(name, values))
+                    message = $"Item matches exclusion filter for \"{name}\" with value \"{string.Join(", ", values)}\"";
+                else
+                {
+                    message = string.Empty;
+                    return false;
+                }
+                logger.Warn($"Ignoring {redmineItem.Tracker.Name} item {redmineItem.Id}. {message}");
+                return true;
+            }
         }
-       
-        protected RequirementItem CreateRequirement(List<RedmineIssue> issues, RedmineIssue redmineItem, RequirementType requirementType)
+
+        private RequirementItem CreateRequirement(IReadOnlyList<RedmineIssue> issues, RedmineIssue redmineItem, RequirementType requirementType, RedmineIssueFields fields)
         {
             logger.Debug($"Creating requirement item: {redmineItem.Id}");
-            RequirementItem resultItem = new RequirementItem(requirementType);
-
-            resultItem.ItemProject = redmineItem.Project.Name ?? string.Empty;
-            resultItem.ItemCategory = "Unknown";
-            if (redmineItem.CustomFields.Count != 0)
-            {
-                foreach (var field in redmineItem.CustomFields)
-                {
-                    if (field.Name == "Functional Area" && field.Value != null)
-                    {
-                        resultItem.ItemCategory = ((System.Text.Json.JsonElement)field.Value).GetString();
-                    }                           
-                }
-            }
-
-            if (redmineItem.AssignedTo != null)
-            {
-                resultItem.RequirementAssignee = redmineItem.AssignedTo.Name;
-            }
-            else
-            {
-                resultItem.RequirementAssignee = string.Empty;
-            }
-            string itemDescription = redmineItem.Description ?? string.Empty;
-            resultItem.RequirementDescription = convertTextile ? textileConverter.Convert(itemDescription) : itemDescription;
-            resultItem.ItemID = redmineItem.Id.ToString();
-            resultItem.ItemRevision = redmineItem.UpdatedOn.ToString();
-            resultItem.ItemLastUpdated = (DateTime)redmineItem.UpdatedOn;
-            if (redmineItem.FixedVersion != null)
-            {
-                resultItem.ItemTargetVersion = redmineItem.FixedVersion.Name ?? string.Empty;
-            }
-            resultItem.ItemStatus = redmineItem.Status.Name ?? string.Empty;
-            resultItem.RequirementState = redmineItem.Status.Name ?? string.Empty;
-            resultItem.ItemTitle = redmineItem.Subject ?? string.Empty;
-            resultItem.TypeOfRequirement = requirementType;
-            if (baseURL != "")
-            {
-                resultItem.Link = new Uri($"{baseURL}{resultItem.ItemID}");
-            }
-
+            var resultItem = new RequirementItem(requirementType);
+            SetCommonIssueFields(resultItem, redmineItem, fields);
+            resultItem.RequirementState = resultItem.ItemStatus;
+            resultItem.ItemTitle = fields.Text("title");
+            resultItem.RequirementAssignee = fields.Text("assignee");
+            resultItem.RequirementDescription = fields.Read("description", field => ConvertText(field.ReadText()), string.Empty);
+            resultItem.ItemCategory = fields.Text("category", "Unknown");
             foreach (var issue in issues)
             {
                 if (issue.Parent != null && issue.Parent.Id == redmineItem.Id)
@@ -894,7 +574,7 @@ namespace RoboClerk.Redmine
         {
             try
             {
-                return _client.GetAsync<T>(request);
+                return client.Get<T>(request);
             }
             catch (Exception ex) when (ex is TimeoutException ||
                 ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError })
@@ -905,119 +585,69 @@ namespace RoboClerk.Redmine
             }
         }
 
-        private int GetProjectID(string projectName)
+        private IEnumerable<T> GetPages<T>(RestRequest request) where T : RedminePage, new()
         {
-            var request = new RestRequest("projects.json", Method.Get)
-                .AddParameter("limit", 100)
-                .AddParameter("key", apiKey);
-            List<RedmineProject> projects = new List<RedmineProject>();
-            var response = GetFromRedmine<RedmineProjects>(request);
-            projects.AddRange(response.Projects);
-            while (response.Limit + response.Offset < response.TotalCount)
+            int offset = 0;
+            request.AddOrUpdateParameter("limit", 100);
+            while (true)
             {
-                request.AddOrUpdateParameter("offset", response.Offset + response.Limit);
-                response = GetFromRedmine<RedmineProjects>(request);
-                projects.AddRange(response.Projects);
-            }
-            foreach (var project in projects)
-            {
-                if (project.Name == projectName)
+                var page = GetFromRedmine<T>(request);
+                yield return page;
+
+                int next = page.Offset + page.Limit;
+                if (next >= page.TotalCount)
                 {
-                    logger.Info($"Found project \"{projectName}\" in Redmine. Description: {project.Description}, ID#: {project.Id}.");
-                    return project.Id;
+                    yield break;
                 }
+                if (next <= offset)
+                {
+                    throw new InvalidOperationException($"Redmine returned a non-advancing page for {request.Resource}.");
+                }
+                offset = next;
+                request.AddOrUpdateParameter("offset", offset);
             }
-            throw new Exception($"Could not find project \"{projectName}\" in Redmine. Please check plugin configuration file and Redmine server.");
         }
 
-        private Dictionary<string, int> GetTrackers()
-        {
-            var request = new RestRequest("trackers.json", Method.Get)
-                .AddParameter("key", apiKey);
-
-            var response = GetFromRedmine<RedmineTrackers>(request);
-            Dictionary<string, int> trackers = new Dictionary<string, int>();
-
-            foreach (var tracker in response.Trackers)
-            {
-                trackers[tracker.Name] = tracker.Id;
-            }
-            return trackers;
-        }
+        private static RestRequest IssueRequest() => new RestRequest("issues.json", Method.Get)
+            .AddParameter("include", "relations")
+            .AddParameter("status_id", "*");
 
         private RedmineIssue GetIssue(int issueID)
         {
-            var request = new RestRequest("issues.json", Method.Get)
-                .AddParameter("limit", 100)
-                .AddParameter("key", apiKey)
-                .AddParameter("include", "relations")
-                .AddParameter("status_id", "*")
-                .AddParameter("issue_id", issueID);
-            var response = GetFromRedmine<RedmineIssues>(request);
-            if (response.Issues.Count == 0)
-            {
-                return null;
-            }
-            else
-            {
-                return response.Issues[0];
-            }
+            var response = GetFromRedmine<RedmineIssues>(IssueRequest().AddParameter("issue_id", issueID));
+            return response?.Issues?.FirstOrDefault(issue => issue.Id == issueID);
         }
 
-        private List<RedmineIssue> GetIssues(int projectID, int trackerID)
+        private List<RedmineIssue> PullAllIssuesFromServer()
         {
-            var request = new RestRequest("issues.json", Method.Get)
-                .AddParameter("limit", 100)
-                .AddParameter("key", apiKey)
-                .AddParameter("project_id", projectID)
-                .AddParameter("include", "relations")
-                .AddParameter("status_id", "*")
-                .AddParameter("tracker_id", trackerID);
-            List<RedmineIssue> issues = new List<RedmineIssue>();
-            var response = GetFromRedmine<RedmineIssues>(request);
-            issues.AddRange(response.Issues);
-            while (response.Limit + response.Offset < response.TotalCount)
+            versions.Clear();
+            var issues = new List<RedmineIssue>();
+            var projects = GetPages<RedmineProjects>(new RestRequest("projects.json")).SelectMany(page => page.Projects).ToList();
+            var trackers = GetFromRedmine<RedmineTrackers>(new RestRequest("trackers.json"))
+                .Trackers.ToDictionary(tracker => tracker.Name, tracker => tracker.Id);
+            foreach (var projectName in projectNames)
             {
-                request.AddOrUpdateParameter("offset", response.Offset + response.Limit);
-                response = GetFromRedmine<RedmineIssues>(request);
-                issues.AddRange(response.Issues);
-            }
-            return issues;
-        }
-
-        private List<RedmineIssue> PullAllIssuesFromServer(List<string> queryTrackers)
-        {
-            List<RedmineIssue> issueList = new List<RedmineIssue>();
-            foreach (var pName in projectNames)
-            {
-                int projectID = GetProjectID(pName);
-                versions = PullAllVersionsFromServer(projectID);
-                var trackers = GetTrackers();
-                foreach (var queryTracker in queryTrackers)
+                var project = projects.Find(p => p.Name == projectName)
+                    ?? throw new Exception($"Could not find project \"{projectName}\" in Redmine. Please check plugin configuration file and Redmine server.");
+                if (redmineVersionFields.Count > 0)
                 {
-                    if (!trackers.ContainsKey(queryTracker))
+                    var request = new RestRequest($"projects/{project.Id}/versions.json", Method.Get);
+                    foreach (var version in GetFromRedmine<VersionList>(request).Versions ?? [])
                     {
-                        throw new Exception($"Tracker \"{queryTracker}\" is not present on the Redmine server. Please check plugin configuration file and Redmine server.");
+                        versions[version.Id.ToString()] = version.Name;
                     }
-                    issueList.AddRange(GetIssues(projectID, trackers[queryTracker]));
+                }
+                foreach (string name in sectionsByTracker.Keys)
+                {
+                    if (!trackers.TryGetValue(name, out int id))
+                    {
+                        throw new Exception($"Tracker \"{name}\" is not present on the Redmine server. Please check plugin configuration file and Redmine server.");
+                    }
+                    var request = IssueRequest().AddParameter("project_id", project.Id).AddParameter("tracker_id", id);
+                    issues.AddRange(GetPages<RedmineIssues>(request).SelectMany(page => page.Issues));
                 }
             }
-            return issueList;
-        }
-
-        private List<Version> PullAllVersionsFromServer(int projectID)
-        {
-            var request = new RestRequest($"projects/{projectID}/versions.json", Method.Get)
-                .AddParameter("key", apiKey);
-            var response = GetFromRedmine<VersionList>(request);
-            if (response.TotalCount == 0)
-            {
-                return null;
-            }
-            else
-            {
-                return response.Versions;
-            }
+            return issues;
         }
     }
 }

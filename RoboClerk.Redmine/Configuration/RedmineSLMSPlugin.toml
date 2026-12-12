@@ -23,43 +23,204 @@ RedmineBaseURL = "http://localhost:3001/issues/"
 # be complete. Set the following to true to attempt conversion.
 ConvertTextile = true
 
-# The following allows you to indicate the redmine trackers that map
-# to various entities in the RoboClerk software. Set the name to the 
-# redmine ticket type. You can also indicate if the items are subject
-# are subject to the inclusion and exclusion filters defined further
-# on in this file.
+# Set each name to the Redmine tracker label and use filter to enable
+# the inclusion and exclusion filters defined further down.
+#
+# Each optional .fields table maps values used in documents to fields on
+# that tracker's Redmine tickets. Use the exact custom field label or
+# a standard issue field name. A matching custom label takes precedence.
+# Use "standard:Description" or "custom:Description" to select a source
+# explicitly when the names overlap. Uncomment only the options you want
+# to change. Omit a setting to keep its default. Empty labels are invalid.
+# Issue IDs and relationships always come from Redmine.
+#
+# For a value that defaults to a standard Redmine field, a missing or null
+# value uses that default source. For values with a custom field label
+# by default, a configured source replaces that label.
+# By default revision shows Updated on in the local date and time format.
+# Mapping revision explicitly to "standard:updated_on" uses ISO 8601 instead.
+#
+# For a standard field, use its name in the Redmine issue JSON or its English label.
+# For example, "assigned_to" in the JSON and "Assigned to" on the ticket select the same field.
+# Supported standard fields
+#   subject, description, project, tracker, status, priority, author, assigned_to
+#   fixed_version (Target version), category, start_date, due_date, done_ratio (% Done)
+#   estimated_hours (Estimated time), is_private (Private), created_on, updated_on, closed_on
+# To verify custom labels, open a ticket on the tracker or look at
+# issue.custom_fields[].name in the response from GET /issues/123.json.
+#
+# Preview field names, returned values and conversions for one or more tickets.
+# Replace these example IDs with tickets visible to the configured account.
+# RoboClerk --preview-data-source RedmineSLMSPlugin --item 1234,1250
+# Add --preview-json for JSON output. Use --options to try changes for one run.
+# The report can include sensitive values from unmapped fields. Review the
+# suggested TOML and copy only the mappings you want into the tables below.
+# The preview leaves this file and the output directory unchanged.
+#
+# A single-select List can supply ordinary text. For example, a Failure Cause
+# list selection of "Overheating" can supply cause_of_failure.
+# A multi-select list mapped to a text field is joined with commas and logged
+# as a warning. Inclusion and exclusion filters compare individual selections.
+# Fields that require one value or a specific format reject incompatible
+# values with an error identifying the issue, source field, and mapping.
+#
+# A key/value List or Version field can return an ID. This ID can look like
+# a valid score in a numeric mapping. Check issue.custom_fields[].value in
+# the issue JSON before mapping one of these fields.
+# Use a field that contains the version name for target_version.
+# VersionCustomFields applies to inclusion and exclusion filters.
+#
+# A custom last_updated value uses an ISO 8601 date or timestamp, such as
+# "2026-01-14" or "2026-01-14T15:00:00Z". A blank date uses Updated on.
+#
+# To override a mapping for a single run, use --options with the Redmine prefix.
+# --options "Redmine.SoftwareRequirement.fields.title=Requirement Title"
 
 [SystemRequirement]
 	name = "SystemRequirement"
 	filter = true
 
+[SystemRequirement.fields]
+	#title = "standard:subject"
+	#description = "standard:description"
+	#assignee = "standard:assigned_to"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#category = "Functional Area"
+
 [SoftwareRequirement]
 	name = "SoftwareRequirement"
 	filter = true
+
+[SoftwareRequirement.fields]
+	#title = "standard:subject"
+	#description = "standard:description"
+	#assignee = "standard:assigned_to"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#category = "Functional Area"
 
 [DocumentationRequirement]
 	name = "Documentation"
 	filter = true
 
+[DocumentationRequirement.fields]
+	#title = "standard:subject"
+	#description = "standard:description"
+	#assignee = "standard:assigned_to"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#category = "Functional Area"
+
 [DocContent]
 	name = "DocContent"
 	filter = false
+
+[DocContent.fields]
+	#content = "standard:description"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#category = "Functional Area"
 
 [SoftwareSystemTest]
 	name = "SoftwareSystemTest"
 	filter = false
 
+[SoftwareSystemTest.fields]
+	#title = "standard:subject"
+	#test_steps = "standard:description"  # One text block. Put an action before the first THEN line.
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#test_method = "Test Method"  # One choice of "Manual", "Automated", or "Unit Tested".
+	# A different nonblank choice is treated as Manual and logged as a warning.
+	# "Unit Tested" also marks the test for the unit test plan.
+	#identifier = "Identifier"  # Comma-separated unit test identifiers.
+
 [Risk]
 	name = "Risk"
 	filter = true
+
+[Risk.fields]
+	# Uncomment these options to swap Subject and Description.
+	# Use the standard: prefix if custom fields have the same names.
+	#failure_mode = "Description" # Defaults to Subject.
+	#cause_of_failure = "Subject" # Defaults to Description.
+	# The next two examples read fields on the risk itself. Redmine reads
+	# the linked ticket only when a linked default value is needed.
+	#control_measure = "Mitigation"  # Defaults to the linked control ticket's Subject.
+	#control_implementation = "Action"  # Defaults to the linked control ticket's Description.
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#category = "Risk Type"
+	#primary_hazard = "Risk"
+	# Each score takes one value such as "3" or "3-High". Dates and choices like "High" cause an error.
+	# An empty score remains unset. RoboClerk uses its usual maximum integer placeholder on import.
+	#severity = "Hazard Severity"
+	#probability = "Hazard Probability"
+	#detectability = "Hazard Detectability"
+	#residual_probability = "Residual Probability"
+	#residual_detectability = "Residual Detectability"
+	#control_category = "Risk Control Category"  # One category. Reads the text before the first tab.
+	#detection_method = "Detection Method"
 
 [Anomaly]
 	name = "Bug"
 	filter = false
 
+[Anomaly.fields]
+	#title = "standard:subject"
+	#description = "standard:description"
+	#assignee = "standard:assigned_to"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#justification = "Justification"
+	#severity = "Severity"  # Reads the severity as text.
+
 [SOUP]
 	name = "SOUP"
 	filter = true
+
+[SOUP.fields]
+	#name = "standard:subject"
+	#project = "standard:project"
+	#status = "standard:status"
+	#target_version = "standard:fixed_version"
+	#revision = "Revision"  # Example custom field. Defaults to Updated on as local text.
+	#last_updated = "standard:updated_on"
+	#version = "Version"
+	#linked_library = "Linked Library"  # One Boolean value of "1", "0", "true", or "false".
+	#detailed_description = "SOUP Detailed Description"
+	# Criticality and installation fields expect a text explanation.
+	# Boolean values in these explanation fields cause an error. A choice of
+	# "No" is valid for installation. Criticality needs "is not" in negative text.
+	#performance_critical = "Performance Critical?"  # Use "is not" in the text for a non-critical item.
+	#cybersecurity_critical = "CyberSecurity Critical?"  # Use "is not" in the text for a non-critical item.
+	#anomaly_list_examination = "Anomaly List Examination"
+	#installed_by_end_user = "Installed by end user?"  # Use "No" in the text when the user does not install it.
+	#end_user_training = "End user training"
+	#license = "SOUP License"
+	#manufacturer = "Manufacturer"
 
 # To support the use case of documenting different versions of the software
 # for example an RUO vs IVD version with different features or a US vs an EU
@@ -100,7 +261,7 @@ ConvertTextile = true
 # UpdatedOn = Date updated (MM-dd-yyyy)
 # ClosedOn = Date closed (MM-dd-yyyy)
 
-# Provide a list of custom fields of type version as these need special handeling
+# List the Version custom fields whose IDs should be resolved for filtering.
 [VersionCustomFields]
 	#FieldNames = ["TestVersion"]
 
@@ -109,8 +270,3 @@ ConvertTextile = true
 
 [IncludedItemFilter]
 	ReleaseRegion = ["EU","US"]
-
-
-
-
-	

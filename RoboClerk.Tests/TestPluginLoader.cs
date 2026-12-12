@@ -1,12 +1,11 @@
 using NUnit.Framework;
 using NSubstitute;
-using RoboClerk;
+using RoboClerk.Core.Configuration;
 using System;
 using System.IO;
-using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Generic;
-using RoboClerk.Core;
 using System.Reflection;
 
 namespace RoboClerk.Tests
@@ -14,16 +13,16 @@ namespace RoboClerk.Tests
     [TestFixture]
     public class TestPluginLoader
     {
-        private IFileSystem _fileSystem;
+        private MockFileSystem _fileSystem;
         private IFileProviderPlugin _fileProviderPlugin;
         private IPluginAssemblyLoader _assemblyLoader;
         private PluginLoader _pluginLoader;
-        private string _pluginDir = @"c:\plugins";
+        private readonly string _pluginDir = TestingHelpers.ConvertFilePath(@"C:\plugins");
 
         [SetUp]
         public void Setup()
         {
-            _fileSystem = Substitute.For<IFileSystem>();
+            _fileSystem = new MockFileSystem();
             _fileProviderPlugin = Substitute.For<IFileProviderPlugin>();
             _assemblyLoader = Substitute.For<IPluginAssemblyLoader>();
             _pluginLoader = new PluginLoader(_fileSystem, _fileProviderPlugin, _assemblyLoader);
@@ -36,7 +35,6 @@ namespace RoboClerk.Tests
         [Test]
         public void LoadAll_DirectoryNotFound_ThrowsException()
         {
-            _fileSystem.Directory.Exists(_pluginDir).Returns(false);
             Assert.Throws<DirectoryNotFoundException>(() => _pluginLoader.LoadAll<IPlugin>(_pluginDir));
         }
 
@@ -47,7 +45,7 @@ namespace RoboClerk.Tests
         [Test]
         public void LoadAll_EmptyDirectory_ReturnsServiceProviderWithDefaults()
         {
-            _fileSystem.Directory.Exists(_pluginDir).Returns(true);
+            _fileSystem.AddDirectory(_pluginDir);
             _assemblyLoader.LoadFromDirectory(_pluginDir).Returns(new List<Assembly>());
 
             bool configured = false;
@@ -68,8 +66,36 @@ namespace RoboClerk.Tests
         [Test]
         public void LoadByName_DirectoryNotFound_ThrowsException()
         {
-            _fileSystem.Directory.Exists(_pluginDir).Returns(false);
             Assert.Throws<DirectoryNotFoundException>(() => _pluginLoader.LoadByName<IPlugin>(_pluginDir, "MyPlugin"));
+        }
+
+        private class SelectedPlugin : DataSourcePluginBase
+        {
+            public SelectedPlugin(IFileProviderPlugin files) : base(files) { }
+            public override void InitializePlugin(IConfiguration configuration) { }
+            public override void RefreshItems() { }
+        }
+
+        private class UnrelatedPlugin : SelectedPlugin
+        {
+            public UnrelatedPlugin(IFileProviderPlugin files) : base(files) { }
+
+            public override void ConfigureServices(IServiceCollection services)
+                => throw new InvalidOperationException("An unrelated plugin was registered.");
+        }
+
+        [Test]
+        [UnitTestAttribute(
+            Identifier = "b2ddaa7a-1bf7-43ad-bea0-597b6b15f65f",
+            Purpose = "Named data source lookups only register services for the requested plugin",
+            PostCondition = "An unrelated plugin with failing service registration cannot prevent a named lookup or a search in the next directory")]
+        public void LoadByName_OnlyRegistersSelectedDataSource()
+        {
+            _fileSystem.AddDirectory(_pluginDir);
+            _assemblyLoader.LoadFromDirectory(_pluginDir).Returns(new[] { typeof(SelectedPlugin).Assembly });
+
+            Assert.That(_pluginLoader.LoadByName<IDataSourcePlugin>(_pluginDir, "MissingPlugin"), Is.Null);
+            Assert.That(_pluginLoader.LoadByName<IDataSourcePlugin>(_pluginDir, nameof(SelectedPlugin)), Is.TypeOf<SelectedPlugin>());
         }
 
         [UnitTestAttribute(
@@ -79,7 +105,7 @@ namespace RoboClerk.Tests
         [Test]
         public void LoadByName_PluginNotFound_ReturnsNull()
         {
-            _fileSystem.Directory.Exists(_pluginDir).Returns(true);
+            _fileSystem.AddDirectory(_pluginDir);
             _assemblyLoader.LoadFromDirectory(_pluginDir).Returns(new List<Assembly>());
 
             var result = _pluginLoader.LoadByName<IPlugin>(_pluginDir, "MyPlugin");

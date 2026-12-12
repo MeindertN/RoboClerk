@@ -1,5 +1,4 @@
 ﻿using CommandLine;
-using DocumentFormat.OpenXml.Office2016.Drawing.ChartDrawing;
 using Microsoft.Extensions.DependencyInjection;
 using NLog;
 using RoboClerk.AISystem;
@@ -13,7 +12,6 @@ using System.IO.Abstractions;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Tomlyn;
 
 [assembly: AssemblyVersion("2.0.*")]
 [assembly: InternalsVisibleTo("RoboClerk.Tests")]
@@ -24,19 +22,19 @@ namespace RoboClerk
     {
         internal static Dictionary<string, string> GetConfigOptions(IEnumerable<string> commandlineOptions)
         {
-            Dictionary<string, string> options = new Dictionary<string, string>();
-            foreach (var commandlineOption in commandlineOptions)
+            var options = new Dictionary<string, string>();
+            foreach (var option in commandlineOptions)
             {
-                if (commandlineOption != ",")
+                if (option == ",")
                 {
-                    var elements = commandlineOption.Split('=');
-                    if (elements.Length != 2)
-                    {                        
-                        Console.WriteLine($"An error occurred parsing commandline option: {commandlineOption}. Expected syntax is <IDENTIFIER>=<VALUE>.");
-                        throw new Exception("Error parsing commandline options.");
-                    }
-                    options[elements[0]] = elements[1];
+                    continue;
                 }
+                var parts = option.Split('=', 2);
+                if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]))
+                {
+                    throw new Exception("Error parsing commandline options. Expected <IDENTIFIER>=<VALUE>.");
+                }
+                options[parts[0]] = parts[1];
             }
             return options;
         }
@@ -185,170 +183,87 @@ namespace RoboClerk
             }
         }
 
-        /// <summary>
-        /// Creates the configuration with appropriate file providers.
-        /// </summary>
-        internal static IConfiguration CreateConfiguration(
-            string roboClerkConfigFile,
-            string projectConfigFile,
-            Dictionary<string, string> commandLineOptions,
-            IServiceProvider serviceProvider,
-            ILogger logger)
+        static int Main(string[] args) => Parser.Default.ParseArguments<CommandlineOptions>(args)
+            .MapResult(Run, errors => errors.Any(error => error is not (HelpRequestedError or VersionRequestedError)) ? 1 : 0);
+
+        private static int Run(CommandlineOptions options)
         {
-            var localFileProvider = new LocalFileSystemPlugin(new FileSystem());
-            var projectFileProvider = serviceProvider.GetRequiredService<IFileProviderPlugin>();
-            
+            var logging = new Logging();
+            var logger = LogManager.GetCurrentClassLogger();
             try
             {
-                var finalConfig = RoboClerk.Configuration.Configuration.CreateBuilder()
-                    .WithRoboClerkConfig(localFileProvider, roboClerkConfigFile, commandLineOptions)
-                    .WithProjectConfig(projectFileProvider, projectConfigFile)
-                    .Build();
+                var fileSystem = new FileSystem();
+                var local = new LocalFileSystemPlugin(fileSystem);
+                string configDir = fileSystem.Path.Combine(AppContext.BaseDirectory, "RoboClerk_input", "RoboClerkConfig");
+                string configFile = options.ConfigurationFile ?? fileSystem.Path.Combine(configDir, "RoboClerk.toml");
+                string projectFile = options.ProjectConfigurationFile ?? fileSystem.Path.Combine(configDir, "projectConfig.toml");
+                var builder = Configuration.Configuration.CreateBuilder()
+                    .WithRoboClerkConfig(local, configFile, GetConfigOptions(options.ConfigurationOptions));
+                var general = builder.Build();
+                logging.ConfigureLogging(general.LogLevel);
+                logger.Warn($"RoboClerk Version: {Assembly.GetExecutingAssembly().GetName().Version}");
 
-                logger.Info("Configuration loaded successfully.");
-                return finalConfig;
+                IFileProviderPlugin files = general.FileProviderPlugin == "SharePointFileProviderPlugin"
+                    ? CreateSharePointProvider(general, new PluginLoader(fileSystem, local), logger)
+                    : local;
+                var config = builder.WithProjectConfig(files, projectFile).Build();
+                var loader = new PluginLoader(fileSystem, files);
+
+                if (options.PreviewRequested)
+                {
+                    var preview = new DataSourcePreviewService(config, loader, files);
+                    return DataSourcePreviewCommand.Run(options, preview, Console.Out);
+                }
+
+                logging.SetLogDestination(files, config.OutputDir);
+                using var services = CreateDocumentServices(config, fileSystem, files, loader);
+                if (config.ClearOutputDir)
+                {
+                    CleanOutputDirectory(files, config.OutputDir, logger);
+                }
+
+                var core = services.GetRequiredService<IRoboClerkCore>();
+                core.GenerateDocs();
+                core.SaveDocumentsToDisk();
+                return 0;
             }
             catch (Exception ex)
             {
-                logger.Error($"Failed to create configuration: {ex.Message}");
-                throw new InvalidOperationException($"Configuration loading failed: {ex.Message}", ex);
-            }
-        }
-
-        static int Main(string[] args)
-        {
-            Logging roboClerkLogger = new Logging();
-
-            try
-            {
-                Parser.Default.ParseArguments<CommandlineOptions>(args)
-                    .WithParsed<CommandlineOptions>(options =>
-                   {
-                       var assembly = Assembly.GetExecutingAssembly(); 
-                       var projectConfigFile = $"{Path.GetDirectoryName(assembly.Location)}/RoboClerk_input/RoboClerkConfig/projectConfig.toml";
-                       var roboClerkConfigFile = $"{Path.GetDirectoryName(assembly.Location)}/RoboClerk_input/RoboClerkConfig/RoboClerk.toml";
-                       if (options.ConfigurationFile != null)
-                       {
-                           roboClerkConfigFile = options.ConfigurationFile;
-                       }
-                       if (options.ProjectConfigurationFile != null)
-                       {
-                           projectConfigFile = options.ProjectConfigurationFile;
-                       }
-
-                       var commandlineOptions = GetConfigOptions(options.ConfigurationOptions);
-                       try
-                       {
-                           // build the roboclerk configuration first
-                           var roboclerkConfig = RoboClerk.Configuration.Configuration.CreateBuilder()
-                            .WithRoboClerkConfig(new LocalFileSystemPlugin(new FileSystem()), roboClerkConfigFile, commandlineOptions)
-                            .Build();
-
-                           try
-                           {
-                               roboClerkLogger.ConfigureLogging(roboclerkConfig.LogLevel);
-                           }
-                           catch (Exception e)
-                           {
-                               Console.WriteLine($"An error occurred configuring Roboclerk logging: \n{e.Message}");
-                               throw;
-                           }
-
-                           var logger = NLog.LogManager.GetCurrentClassLogger();
-                           logger.Warn($"RoboClerk Version: {Assembly.GetExecutingAssembly().GetName().Version}");
-
-                           var serviceCollection = new ServiceCollection();
-                           if (roboclerkConfig.FileProviderPlugin == "SharePointFileProviderPlugin")
-                           {
-                               serviceCollection.AddSingleton(x => CreateSharePointProvider(roboclerkConfig,new PluginLoader(new FileSystem(), new LocalFileSystemPlugin(new FileSystem())), logger));
-                           }
-                           else
-                           {
-                               serviceCollection.AddTransient<IFileProviderPlugin>(x => new LocalFileSystemPlugin(new FileSystem()));
-                           }
-                           serviceCollection.AddTransient<IFileSystem, FileSystem>();
-                           serviceCollection.AddSingleton<IPluginLoader, PluginLoader>();
-                           serviceCollection.AddSingleton<ITraceabilityAnalysis, TraceabilityAnalysis>();
-                           serviceCollection.AddSingleton<IRoboClerkCore, RoboClerkTextCore>();
-                           serviceCollection.AddTransient<IWebResources, WebResources>();
-
-                           // Build service provider first so we can access services for configuration
-                           var tempServiceProvider = serviceCollection.BuildServiceProvider();
-
-                           // Create configuration using the new builder pattern
-                           var configuration = CreateConfiguration(
-                               roboClerkConfigFile, 
-                               projectConfigFile, 
-                               commandlineOptions, 
-                               tempServiceProvider, 
-                               logger);
-
-                           // Register the configuration
-                           serviceCollection.AddSingleton<IConfiguration>(configuration);
-
-                           // Register all content creators
-                           RegisterContentCreators(serviceCollection);
-
-                           // Register the content creator factory with service provider injection
-                           serviceCollection.AddSingleton<IContentCreatorFactory>(serviceProvider =>
-                               new ContentCreatorFactory(serviceProvider, serviceProvider.GetRequiredService<ITraceabilityAnalysis>()));
-
-                           if (configuration.CheckpointConfig.CheckpointFile == string.Empty) //check if we are not using a checkpoint
-                           {
-                               serviceCollection.AddSingleton<IDataSources, PluginDataSources>();
-                           }
-                           else
-                           {
-                               serviceCollection.AddSingleton<IDataSources>(x => new CheckpointDataSources(x.GetRequiredService<IConfiguration>(), x.GetRequiredService<IPluginLoader>(), x.GetRequiredService<IFileProviderPlugin>(), configuration.CheckpointConfig.CheckpointFile));
-                           }
-
-                           // Register AI plugin after service provider is built
-                           RegisterAIPlugin(serviceCollection, configuration, tempServiceProvider.GetService<IPluginLoader>());
-
-                           var serviceProvider = serviceCollection.BuildServiceProvider();
-
-                           // Set log file destination now that we have configuration and file provider
-                           roboClerkLogger.SetLogDestination(serviceProvider.GetService<IFileProviderPlugin>(), configuration.OutputDir);
-
-                           //clean the output directory before we start working
-                           if (configuration.ClearOutputDir)
-                           {
-                               CleanOutputDirectory(serviceProvider.GetService<IFileProviderPlugin>(),configuration.OutputDir, logger);
-                           }
-
-                           var core = serviceProvider.GetService<IRoboClerkCore>();
-                           core.GenerateDocs();
-                           core.SaveDocumentsToDisk();
-                       }
-                       catch (Exception e)
-                       {
-                           if (roboClerkLogger.Configured)
-                           {
-                               var logger = NLog.LogManager.GetCurrentClassLogger();
-                               logger.Error("An unhandled exception has occurred. RoboClerk failed to complete:\n\n");
-                               logger.Error(e);
-                           }
-                           else
-                           {
-                               Console.WriteLine($"An unhandled exception has occurred. RoboClerk failed to complete:\n\n{e.Message}");
-                           }
-                           throw;
-                       }
-                   });
-            }
-            catch (Exception e)
-            {
-                Console.WriteLine($"An error occurred starting RoboClerk:\n{e.Message}");
+                logger.Error(ex, "RoboClerk failed to complete.");
+                Console.Error.WriteLine($"RoboClerk failed to complete. {ex.Message}");
                 return 1;
             }
             finally
             {
-                if (roboClerkLogger.Configured)
-                {
-                    roboClerkLogger.WriteLogToFile();
-                }
+                if (logging.Configured && !options.PreviewRequested)
+                    logging.WriteLogToFile();
+                else
+                    LogManager.Shutdown();
             }
-            return 0;
+        }
+
+        private static ServiceProvider CreateDocumentServices(IConfiguration config, IFileSystem fileSystem,
+            IFileProviderPlugin files, IPluginLoader loader)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(config);
+            services.AddSingleton(fileSystem);
+            services.AddSingleton(files);
+            services.AddSingleton(loader);
+            services.AddSingleton<ITraceabilityAnalysis, TraceabilityAnalysis>();
+            services.AddSingleton<IRoboClerkCore, RoboClerkTextCore>();
+            services.AddTransient<IWebResources, WebResources>();
+            RegisterContentCreators(services);
+            services.AddSingleton<IContentCreatorFactory, ContentCreatorFactory>();
+
+            string checkpoint = config.CheckpointConfig.CheckpointFile;
+            if (string.IsNullOrEmpty(checkpoint))
+                services.AddSingleton<IDataSources, PluginDataSources>();
+            else
+                services.AddSingleton<IDataSources>(_ => new CheckpointDataSources(config, loader, files, checkpoint));
+
+            RegisterAIPlugin(services, config, loader);
+            return services.BuildServiceProvider();
         }
     }
 }

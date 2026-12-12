@@ -57,21 +57,19 @@ namespace RoboClerk
                 Console.WriteLine("Logging has not been configured. Cannot write log file to file.");
                 throw new InvalidOperationException("Logging has not been configured. Call ConfigureLogging first.");
             }   
-            var logger = LogManager.GetCurrentClassLogger();
             var memoryTarget = LogManager.Configuration.FindTargetByName<NLog.Targets.MemoryTarget>("memory");
             if (!fileDestinationSet)
             {
-                Console.WriteLine("Log destination has not been set. Writing log to console.");
+                Console.Error.WriteLine("Log destination has not been set. Writing log to console.");
                 if (memoryTarget != null)
                 {
                     foreach (var logEvent in memoryTarget.Logs)
                     {
-                        Console.WriteLine(logEvent);
+                        Console.Error.WriteLine(logEvent);
                     }
                 }
             }
-                       
-            if (memoryTarget != null)
+            else if (memoryTarget != null)
             {
                 StringBuilder logContent = new StringBuilder();
                 foreach (var logEvent in memoryTarget.Logs)

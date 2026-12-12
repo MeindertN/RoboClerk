@@ -55,7 +55,6 @@ namespace RoboClerk
         }
     }
 
-    // 1. Extract interface for assembly loading
     public interface IPluginAssemblyLoader
     {
         IEnumerable<Assembly> LoadFromDirectory(string pluginDir);
@@ -67,7 +66,6 @@ namespace RoboClerk
         private readonly IFileProviderPlugin _pluginFileProvider;
         private readonly IPluginAssemblyLoader _assemblyLoader;
 
-        // 2. Inject the interface (optional parameter allows backward compatibility/default behavior)
         public PluginLoader(IFileSystem fileSystem, IFileProviderPlugin pluginFileProvider, IPluginAssemblyLoader? assemblyLoader = null)
         {
             _fileSystem = fileSystem;
@@ -75,117 +73,61 @@ namespace RoboClerk
             _assemblyLoader = assemblyLoader ?? new PluginAssemblyLoader(_fileSystem);
         }
 
-        // -------------------------
-        // PUBLIC: load *all* plugins
-        // -------------------------
-        public IServiceProvider LoadAll<TPluginInterface>(
-            string pluginDir,
-            Action<IServiceCollection>? configureGlobals = null
-        ) where TPluginInterface : class, IPlugin
+        public IServiceProvider LoadAll<TPluginInterface>(string pluginDir,
+            Action<IServiceCollection>? configureGlobals = null) where TPluginInterface : class, IPlugin
         {
             var (services, _) = BuildContainer<TPluginInterface>(pluginDir, configureGlobals);
             return services.BuildServiceProvider();
         }
 
-        // ----------------------------------------
-        // PUBLIC: load one plugin by its class-name
-        // ----------------------------------------
-        public TPluginInterface? LoadByName<TPluginInterface>(
-            string pluginDir,
-            string typeName,
-            Action<IServiceCollection>? configureGlobals = null
-        ) where TPluginInterface : class, IPlugin
+        public TPluginInterface? LoadByName<TPluginInterface>(string pluginDir, string typeName,
+            Action<IServiceCollection>? configureGlobals = null) where TPluginInterface : class, IPlugin
         {
-            // 1) Build the container and capture the list of discovered impl types:
-            var (services, implTypes) = BuildContainer<TPluginInterface>(pluginDir, configureGlobals);
-            var provider = services.BuildServiceProvider();
-
-            // 2) Find the one whose class name matches
-            var match = implTypes
-                .FirstOrDefault(t => t.Name.Equals(typeName, StringComparison.Ordinal));
-            if (match is null)
-                return null;
-
-            // 3) Resolve via DI (honors ctor injection, modules� registrations, etc.)
-            return provider.GetService(match) as TPluginInterface;
+            var (services, match) = BuildContainer<TPluginInterface>(pluginDir, configureGlobals, typeName);
+            return match == null ? null : services.BuildServiceProvider().GetService(match) as TPluginInterface;
         }
 
-        // -------------------------------------------------
-        // INTERNAL: assemble IServiceCollection + impl types
-        // -------------------------------------------------
-        private (IServiceCollection services, List<Type> implTypes) BuildContainer<TPluginInterface>
-            (string pluginDir,Action<IServiceCollection>? configureGlobals) where TPluginInterface : class, IPlugin
+        private (IServiceCollection Services, Type? Match) BuildContainer<TPluginInterface>(string pluginDir,
+            Action<IServiceCollection>? configureGlobals, string? typeName = null) where TPluginInterface : class, IPlugin
         {
             if (!_fileSystem.Directory.Exists(pluginDir))
                 throw new DirectoryNotFoundException($"Plugin directory not found: {pluginDir}");
 
             var services = new ServiceCollection();
-            var implTypes = new List<Type>();
-
-            // 1) globals - configure first so we can check what's registered
             configureGlobals?.Invoke(services);
-            
-            // Check if IFileProviderPlugin is already registered, if not add the default
-            var existingFileProvider = services.FirstOrDefault(s => s.ServiceType == typeof(IFileProviderPlugin));
-            if (existingFileProvider == null)
+            if (!services.Any(s => s.ServiceType == typeof(IFileProviderPlugin)))
             {
-                services.AddSingleton<IFileProviderPlugin>(_pluginFileProvider);
+                services.AddSingleton(_pluginFileProvider);
             }
 
-            // Build a temporary service provider to get the file provider for plugin instantiation
-            var tempProvider = services.BuildServiceProvider();
-            var fileProviderForPlugins = tempProvider.GetRequiredService<IFileProviderPlugin>();
-
-            // 2) per‐assembly scan
-            foreach (var asm in _assemblyLoader.LoadFromDirectory(pluginDir))
+            using var globals = services.BuildServiceProvider();
+            var files = globals.GetRequiredService<IFileProviderPlugin>();
+            foreach (var assembly in _assemblyLoader.LoadFromDirectory(pluginDir))
             {
-                var pluginTypes = asm
-                    .GetTypes()
-                    .Where(t => typeof(TPluginInterface).IsAssignableFrom(t)
-                             && !t.IsAbstract
-                             && t.GetConstructor(new[] { typeof(IFileProviderPlugin) }) != null);
-
-                foreach (var type in pluginTypes)
+                foreach (var type in assembly.GetTypes())
                 {
-                    ConstructorInfo? ctor = null;
-                    object?[] args;
-
-                    // 3) find the single‐arg ctor
-                    ctor = type.GetConstructor(new[] { typeof(IFileProviderPlugin) });
-
-                    if (ctor != null)
+                    // A named lookup must not construct or register unrelated plugins.
+                    if ((typeName != null && type.Name != typeName) || type.IsAbstract || !typeof(TPluginInterface).IsAssignableFrom(type))
                     {
-                        args = new object[] { fileProviderForPlugins };
+                        continue;
                     }
-                    else
+                    var constructor = type.GetConstructor([typeof(IFileProviderPlugin)]);
+                    if (constructor == null)
                     {
-                        // Fallback to parameterless constructor
-                        ctor = type.GetConstructor(Type.EmptyTypes);
-                        if (ctor == null)
-                            throw new InvalidOperationException($"Type {type.FullName} has no supported constructor.");
-
-                        args = Array.Empty<object>();
+                        continue;
                     }
-
-                    implTypes.Add(type);
-
-                    // 4) invoke it to get the PluginBase/IPluginRegistrar
-                    var metadataInstance = (TPluginInterface)ctor.Invoke(args);
-
-                    // 5) let the plugin register everything it needs,
-                    metadataInstance.ConfigureServices(services);
+                    var metadata = (TPluginInterface)constructor.Invoke([files]);
+                    metadata.ConfigureServices(services);
+                    if (typeName != null)
+                    {
+                        return (services, type);
+                    }
                 }
             }
-
-            // Dispose the temporary provider
-            tempProvider.Dispose();
-
-            return (services, implTypes);
+            return (services, null);
         }
     }
 
-    // --- helper for loading raw assemblies ---
-    // 3. Implement the interface
     public class PluginAssemblyLoader : IPluginAssemblyLoader
     {
         private readonly IFileSystem _fs;
@@ -206,7 +148,7 @@ namespace RoboClerk
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Skipping plugin {dll}: {ex.Message}");
+                    Console.Error.WriteLine($"Skipping plugin {dll}: {ex.Message}");
                 }
                 if (asm != null)
                     yield return asm;

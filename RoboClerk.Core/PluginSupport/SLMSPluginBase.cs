@@ -1,17 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
 using Tomlyn.Model;
 using RoboClerk.Core.Configuration;
-using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-using System.Linq;
 
 namespace RoboClerk
 {
     public abstract class SLMSPluginBase : DataSourcePluginBase
     {
-        private Dictionary<string, TruthItemConfig> truthItemConfig = new Dictionary<string, TruthItemConfig>();
+        private readonly Dictionary<string, TruthItemConfig> truthItemConfig = new();
+        protected IReadOnlyDictionary<string, TruthItemConfig> Trackers => truthItemConfig;
         protected TruthItemConfig PrsConfig => truthItemConfig["SystemRequirement"];
         protected TruthItemConfig SrsConfig => truthItemConfig["SoftwareRequirement"];
         protected TruthItemConfig DocConfig => truthItemConfig["DocumentationRequirement"];
@@ -23,15 +20,10 @@ namespace RoboClerk
 
         protected TomlArray ignoreList = new TomlArray();
 
-        private Dictionary<string,HashSet<string>> inclusionFilters = new Dictionary<string,HashSet<string>>();
-        private Dictionary<string,HashSet<string>> exclusionFilters = new Dictionary<string,HashSet<string>>();
+        private readonly Dictionary<string, HashSet<string>> inclusionFilters = new();
+        private readonly Dictionary<string, HashSet<string>> exclusionFilters = new();
 
-
-        public SLMSPluginBase(IFileProviderPlugin fileSystem)
-            : base(fileSystem)
-        {
-
-        }
+        protected SLMSPluginBase(IFileProviderPlugin fileSystem) : base(fileSystem) { }
 
         public override void InitializePlugin(IConfiguration configuration)
         {
@@ -41,44 +33,45 @@ namespace RoboClerk
                 AddTruthItemConfig("SystemRequirement", config);
                 AddTruthItemConfig("SoftwareRequirement", config);
                 AddTruthItemConfig("DocumentationRequirement", config);
-                AddTruthItemConfig("DocContent", config);
                 AddTruthItemConfig("SoftwareSystemTest", config);
-                AddTruthItemConfig("Anomaly",config);
+                AddTruthItemConfig("Anomaly", config);
                 AddTruthItemConfig("Risk", config);
                 AddTruthItemConfig("SOUP", config);
+                AddTruthItemConfig("DocContent", config);
 
-                if (config.ContainsKey("Ignore"))
-                {
-                    ignoreList = (TomlArray)config["Ignore"];
-                }
-                else
+                if (!config.TryGetValue("Ignore", out var ignored))
                 {
                     logger.Warn($"Key \"Ignore\" missing from configuration file for {name}. Attempting to continue.");
                 }
-
-                if (config.ContainsKey("ExcludedItemFilter"))
-                {
-                    TomlTable excludedFields = (TomlTable)config["ExcludedItemFilter"];
-                    foreach (var field in excludedFields)
-                    {
-                        exclusionFilters[field.Key] = GetFilterValues((TomlArray)field.Value, "ExcludedItemFilter");
-                    }
-                }
-
-                if (config.ContainsKey("IncludedItemFilter"))
-                {
-                    TomlTable includedFields = (TomlTable)config["IncludedItemFilter"];
-                    foreach (var field in includedFields)
-                    {
-                        inclusionFilters[field.Key] = GetFilterValues((TomlArray)field.Value, "IncludedItemFilter");
-                    }
-                }
+                ignoreList = (TomlArray)ignored ?? new TomlArray();
+                ReadFilters(config, "ExcludedItemFilter", exclusionFilters);
+                ReadFilters(config, "IncludedItemFilter", inclusionFilters);
+                ConfigureSource(configuration, config);
+            }
+            catch (FormatException e)
+            {
+                logger.Error(e, $"Invalid configuration for {name}. {e.Message}");
+                throw;
             }
             catch (Exception e)
             {
-                logger.Error($"Error reading configuration file for {name}.");
-                logger.Error(e);
-                throw new Exception($"The {name} could not read its configuration. Aborting...");
+                logger.Error(e, $"Error reading configuration file for {name}.");
+                throw new Exception($"The {name} could not read its configuration. Aborting...", e);
+            }
+        }
+
+        // Plugins can read their own settings from the same parsed TOML as the trackers and filters.
+        protected virtual void ConfigureSource(IConfiguration configuration, TomlTable config) { }
+
+        private void ReadFilters(TomlTable config, string key, Dictionary<string, HashSet<string>> filters)
+        {
+            filters.Clear();
+            if (config.TryGetValue(key, out var table))
+            {
+                foreach (var (field, values) in (TomlTable)table)
+                {
+                    filters[field] = GetFilterValues((TomlArray)values, key);
+                }
             }
         }
 
@@ -123,43 +116,13 @@ namespace RoboClerk
             }
         }
 
+        protected bool HasFilters => inclusionFilters.Count != 0 || exclusionFilters.Count != 0;
+
         protected bool ExcludeItem(string fieldName, HashSet<string> values)
-        {
-            if(exclusionFilters.Count > 0) 
-            {
-                if (exclusionFilters.ContainsKey(fieldName))
-                {
-                    return exclusionFilters[fieldName].Overlaps(values);
-                }
-                else
-                { 
-                    return false; 
-                }
-            }
-            else
-            {
-                return false;
-            }
-        }
+            => exclusionFilters.TryGetValue(fieldName, out var filter) && filter.Overlaps(values);
 
         protected bool IncludeItem(string fieldName, HashSet<string> values)
-        {
-            if (inclusionFilters.Count > 0)
-            {
-                if (inclusionFilters.ContainsKey(fieldName))
-                {
-                    return inclusionFilters[fieldName].Overlaps(values);
-                }
-                else
-                {
-                    return true;
-                }
-            }
-            else
-            {
-                return true;
-            }
-        }
+            => !inclusionFilters.TryGetValue(fieldName, out var filter) || filter.Overlaps(values);
 
         protected void TrimLinkedItems<T>(List<T> items, List<string> retrievedIDs)
         {

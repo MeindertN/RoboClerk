@@ -102,4 +102,41 @@ Windows Commandline:
 ```
 * Take a look at the redmine configuration file in `RoboClerk_input/PluginConfig/RedmineSLMSPlugin.toml` to see what configuration options are available.
 
+## Preview a data source
+
+Use the CLI to check a few records before generating documents. Redmine is the first plugin to support previews. Replace the example IDs with issues that the configured Redmine account can read.
+
+```sh
+RoboClerk --preview-data-source RedmineSLMSPlugin --item 1234,1250
+```
+
+The preview uses the usual `-c` and `-p` configuration files and accepts `--options` overrides. For example, try a risk severity mapping for one run and request JSON output.
+
+```sh
+RoboClerk --preview-data-source RedmineSLMSPlugin --item 1234 --preview-json --options "Redmine.Risk.fields.severity=Impact Rating"
+```
+
+For a Docker image built with this feature and tagged `roboclerk:local`, pass both configuration paths to the `generate` wrapper when supplying preview options.
+
+```sh
+docker run -v "$(pwd):/mnt" --rm --network="host" roboclerk:local generate -c /mnt/RoboClerk_input/RoboClerkConfig/RoboClerk.toml -p /mnt/RoboClerk_input/RoboClerkConfig/projectConfig.toml --preview-data-source RedmineSLMSPlugin --item 1234
+```
+
+The report lists the available source fields and shows how each value maps to a RoboClerk item. For example, a dropdown value of `3-High` becomes the number `3` for `Risk.fields.severity`. A value of `High` produces an error. Other fields and tickets are still checked.
+
+| Result | Meaning |
+| --- | --- |
+| Valid | The plugin converted the value successfully. |
+| Unset | A default source has no value, or a score or date is unset. The report shows any default value used. |
+| Warning | Check the mapping. The plugin may have used a fallback or combined multiple selections. |
+| Error | The ticket could not be previewed or a mapping failed validation. |
+
+Review the per-ticket TOML suggestion and copy only the settings you need into the existing tracker table in [RedmineSLMSPlugin.toml](RoboClerk.Redmine/Configuration/RedmineSLMSPlugin.toml). The suggestion skips warnings, errors, unset values, linked defaults and the default local revision format. The `standard:` and `custom:` prefixes select the exact source observed on that issue. Check other representative tickets before applying the same mapping to a whole tracker.
+
+The preview reads the selected plugin directly, even when a checkpoint is configured. Redmine requests the specified issues. It reads a linked risk control only when a control value needs that source. The report shows field conversion before project-wide filtering, link pruning and document formatting. It leaves configuration, imported collections and output files untouched. **The report can contain sensitive ticket content**, including unmapped fields.
+
+`--preview-mappings` is an alias for `--preview-data-source`. The CLI exits with code `0` for a successful preview, including warnings, or `1` for errors. With `--preview-json`, the report goes to standard output. Startup failures go to standard error.
+
+Plugins can opt in by implementing [`IDataSourcePreview`](RoboClerk.Core/PluginSupport/IDataSourcePreview.cs). The shared service initializes the selected plugin once and calls `PreviewItem` for each distinct ID without calling `RefreshItems`.
+
 To learn more details about RoboClerk please check out the documentation in the [Wiki](https://github.com/MeindertN/RoboClerk/wiki). 

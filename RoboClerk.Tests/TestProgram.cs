@@ -421,7 +421,7 @@ namespace RoboClerk.Tests
         public void GetConfigOptions_ValidOptions_DictionaryReturned()
         {
             // Setup
-            var commandlineOptions = new List<string> { "Key1=Value1", "Key2=Value2", "Key3=Value3" };
+            var commandlineOptions = new List<string> { "Key1=Value1", "Key2=Value2", "Redmine.Risk.fields.severity=Score=Impact" };
 
             // Act
             var result = Program.GetConfigOptions(commandlineOptions);
@@ -431,7 +431,7 @@ namespace RoboClerk.Tests
             Assert.That(result.Count, Is.EqualTo(3), "Should have 3 parsed options");
             Assert.That(result["Key1"], Is.EqualTo("Value1"), "Key1 should have correct value");
             Assert.That(result["Key2"], Is.EqualTo("Value2"), "Key2 should have correct value");
-            Assert.That(result["Key3"], Is.EqualTo("Value3"), "Key3 should have correct value");
+            Assert.That(result["Redmine.Risk.fields.severity"], Is.EqualTo("Score=Impact"));
         }
 
         [UnitTestAttribute(

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace RoboClerk.Redmine
@@ -79,6 +80,12 @@ namespace RoboClerk.Redmine
         public string Name { get; set; }
     }
 
+    public class IssueCategory
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; }
+    }
+
     public class Author
     {
         [JsonPropertyName("id")]
@@ -118,7 +125,7 @@ namespace RoboClerk.Redmine
         public bool Multiple { get; set; }
 
         [JsonPropertyName("value")]
-        public object Value { get; set; }
+        public JsonElement? Value { get; set; }
     }
 
     public class Relation
@@ -165,6 +172,9 @@ namespace RoboClerk.Redmine
         [JsonPropertyName("priority")]
         public Priority Priority { get; set; }
 
+        [JsonPropertyName("category")]
+        public IssueCategory Category { get; set; }
+
         [JsonPropertyName("author")]
         public Author Author { get; set; }
 
@@ -187,13 +197,13 @@ namespace RoboClerk.Redmine
         public string DueDate { get; set; }
 
         [JsonPropertyName("done_ratio")]
-        public int DoneRatio { get; set; }
+        public int? DoneRatio { get; set; }
 
         [JsonPropertyName("is_private")]
-        public bool IsPrivate { get; set; }
+        public bool? IsPrivate { get; set; }
 
         [JsonPropertyName("estimated_hours")]
-        public object EstimatedHours { get; set; }
+        public JsonElement? EstimatedHours { get; set; }
 
         [JsonPropertyName("custom_fields")]
         public List<CustomField> CustomFields { get; set; }
@@ -214,11 +224,8 @@ namespace RoboClerk.Redmine
         public Parent Parent { get; set; }
     }
 
-    public class RedmineIssues
+    public abstract class RedminePage
     {
-        [JsonPropertyName("issues")]
-        public List<RedmineIssue> Issues { get; set; }
-
         [JsonPropertyName("total_count")]
         public int TotalCount { get; set; }
 
@@ -229,19 +236,16 @@ namespace RoboClerk.Redmine
         public int Limit { get; set; }
     }
 
-    public class RedmineProjects
+    public class RedmineIssues : RedminePage
+    {
+        [JsonPropertyName("issues")]
+        public List<RedmineIssue> Issues { get; set; }
+    }
+
+    public class RedmineProjects : RedminePage
     {
         [JsonPropertyName("projects")]
         public List<RedmineProject> Projects { get; set; }
-
-        [JsonPropertyName("total_count")]
-        public int TotalCount { get; set; }
-
-        [JsonPropertyName("offset")]
-        public int Offset { get; set; }
-
-        [JsonPropertyName("limit")]
-        public int Limit { get; set; }
     }
 
     public class RedmineTrackers
