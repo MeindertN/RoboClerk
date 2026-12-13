@@ -4,11 +4,12 @@ namespace RoboClerk.Core.Configuration
 {
     public class ConfigurationValues
     {
-        private Dictionary<string, string> keyValues = new Dictionary<string, string>();
-        public ConfigurationValues()
-        {
+        private volatile Dictionary<string, string> keyValues = new();
 
-        }
+        public Dictionary<string, string> ToDictionary() => new(keyValues);
+
+        // Publish the complete set at once so readers never see a partially replaced table.
+        public void ReplaceAll(IReadOnlyDictionary<string, string> values) => keyValues = new(values);
 
         public void FromToml(TomlTable toml)
         {
@@ -29,11 +30,7 @@ namespace RoboClerk.Core.Configuration
 
         public string GetValue(string key)
         {
-            if (!keyValues.ContainsKey(key))
-            {
-                return "NOT FOUND";
-            }
-            return keyValues[key];
+            return keyValues.TryGetValue(key, out var value) ? value : "NOT FOUND";
         }
 
         public void SetValue(string key, string value)

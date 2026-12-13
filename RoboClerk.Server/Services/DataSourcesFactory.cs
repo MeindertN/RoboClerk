@@ -1,37 +1,33 @@
-using RoboClerk.Core;
 using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
 
 namespace RoboClerk.Server.Services
 {
     public class DataSourcesFactory : IDataSourcesFactory
     {
-        private readonly IServiceProvider serviceProvider;
+        private readonly IPluginLoader pluginLoader;
+        private readonly IFileProviderPlugin fileProvider;
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
 
-        public DataSourcesFactory(IServiceProvider serviceProvider)
+        public DataSourcesFactory(IPluginLoader pluginLoader, IFileProviderPlugin fileProvider)
         {
-            this.serviceProvider = serviceProvider;
+            ArgumentNullException.ThrowIfNull(pluginLoader);
+            ArgumentNullException.ThrowIfNull(fileProvider);
+            this.pluginLoader = pluginLoader;
+            this.fileProvider = fileProvider;
         }
 
         public IDataSources CreateDataSources(IConfiguration configuration)
         {
             try
             {
-                var pluginLoader = serviceProvider.GetRequiredService<IPluginLoader>();
-                var fileProvider = serviceProvider.GetRequiredService<IFileProviderPlugin>();
-                
-                if (configuration.CheckpointConfig.CheckpointFile == string.Empty)
+                var checkpoint = configuration.CheckpointConfig.CheckpointFile;
+                if (checkpoint == string.Empty)
                 {
-                    // Use plugin data sources with the smart file provider
-                    // The smart provider handles routing to local or other file provider automatically
-                    logger.Info("Creating plugin data sources with smart file provider routing");
+                    logger.Info("Creating plugin data sources");
                     return new PluginDataSources(configuration, pluginLoader, fileProvider);
                 }
-                else
-                {
-                    // Use checkpoint data sources
-                    return new CheckpointDataSources(configuration, pluginLoader, fileProvider, configuration.CheckpointConfig.CheckpointFile);
-                }
+
+                return new CheckpointDataSources(configuration, pluginLoader, fileProvider, checkpoint);
             }
             catch (Exception ex)
             {

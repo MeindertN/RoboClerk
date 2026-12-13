@@ -222,8 +222,11 @@ namespace RoboClerk.Tests
             Assert.That(files.All(f => !f.StartsWith("sp://")), Is.True);
         }
 
+        [UnitTestAttribute(
+            Identifier = "0E9D5A76-912C-4A1A-9DED-0DB2B2364C81",
+            Purpose = "Check whether an existing local file is found when SharePoint is registered",
+            PostCondition = "FileExists returns true without querying SharePoint")]
         [Test]
-        [Description("FileExists on local path routes to local provider")]
         public void FileExists_LocalPath_RoutesToLocalProvider()
         {
             // Arrange
@@ -237,8 +240,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.DidNotReceive().FileExists(Arg.Any<string>());
         }
 
+        [UnitTestAttribute(
+            Identifier = "609FD4F8-4264-4B44-99B3-CA6088AD86EE",
+            Purpose = "Check whether FileExists routes an sp:// path to SharePoint",
+            PostCondition = "SharePoint receives one FileExists call for RoboClerk/test.txt and the result is true")]
         [Test]
-        [Description("FileExists on SharePoint path routes to SharePoint provider")]
         public void FileExists_SharePointPath_RoutesToSharePointProvider()
         {
             // Arrange
@@ -253,8 +259,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.Received(1).FileExists("RoboClerk/test.txt");
         }
 
+        [UnitTestAttribute(
+            Identifier = "C849D55C-4337-4E38-857D-AF7EBA4A6FCB",
+            Purpose = "Write text to a file with an sp:// prefix",
+            PostCondition = "SharePoint receives one WriteAllText call with the path RoboClerk/output.txt and the original content")]
         [Test]
-        [Description("WriteAllText routes correctly based on path prefix")]
         public void WriteAllText_WithPrefix_RoutesCorrectly()
         {
             // Arrange
@@ -267,8 +276,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.Received(1).WriteAllText("RoboClerk/output.txt", "content");
         }
 
+        [UnitTestAttribute(
+            Identifier = "CC271438-D29A-49E2-934E-1F79713DC9BE",
+            Purpose = "Combine a SharePoint base path with a subdirectory and file name",
+            PostCondition = "Combine returns sp://RoboClerk/subdir/file.txt")]
         [Test]
-        [Description("Combine preserves prefix from first path")]
         public void Combine_SharePointPath_PreservesPrefix()
         {
             // Arrange
@@ -283,8 +295,11 @@ namespace RoboClerk.Tests
             Assert.That(combined, Is.EqualTo("sp://RoboClerk/subdir/file.txt"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "08AA0272-472E-45D4-9C20-BFFDD4261CD7",
+            Purpose = "Combine a local base path with a subdirectory and file name",
+            PostCondition = "The result starts with the local base path and SharePoint receives no Combine call")]
         [Test]
-        [Description("Combine with local path uses local provider")]
         public void Combine_LocalPath_UsesLocalProvider()
         {
             // Arrange
@@ -298,8 +313,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.DidNotReceive().Combine(Arg.Any<string[]>());
         }
 
+        [UnitTestAttribute(
+            Identifier = "408005B0-BA3F-4A1D-9B94-51088EEC65C8",
+            Purpose = "Resolve a SharePoint path when the provider returns a leading slash",
+            PostCondition = "GetFullPath preserves the prefix and leading slash in sp:///RoboClerk/test.txt")]
         [Test]
-        [Description("GetFullPath preserves prefix for SharePoint paths")]
         public void GetFullPath_SharePointPath_PreservesPrefix()
         {
             // Arrange
@@ -313,8 +331,11 @@ namespace RoboClerk.Tests
             Assert.That(fullPath, Is.EqualTo("sp:///RoboClerk/test.txt"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "8A8926F4-2348-45F8-8C5B-BA889B94B91E",
+            Purpose = "Get the parent directory of a SharePoint file",
+            PostCondition = "GetDirectoryName returns sp://RoboClerk/subdir with the SharePoint prefix intact")]
         [Test]
-        [Description("GetDirectoryName preserves prefix for SharePoint paths")]
         public void GetDirectoryName_SharePointPath_PreservesPrefix()
         {
             // Arrange
@@ -328,8 +349,11 @@ namespace RoboClerk.Tests
             Assert.That(dirName, Is.EqualTo("sp://RoboClerk/subdir"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "FE7DCC14-7C57-4EF3-B015-9FA40ADDE706",
+            Purpose = "Extract the file name from a SharePoint path",
+            PostCondition = "GetFileName returns only test.txt")]
         [Test]
-        [Description("GetFileName strips prefix and returns just filename")]
         public void GetFileName_SharePointPath_ReturnsFilename()
         {
             // Arrange
@@ -343,8 +367,11 @@ namespace RoboClerk.Tests
             Assert.That(fileName, Is.EqualTo("test.txt"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "0AB249C8-EE22-480B-AA97-167E3449B2B1",
+            Purpose = "Copy a file between two SharePoint paths with overwriting disabled",
+            PostCondition = "SharePoint receives one CopyFile call from source.txt to dest.txt with overwrite set to false")]
         [Test]
-        [Description("CopyFile within same provider uses native copy")]
         public void CopyFile_SameProvider_UsesNativeCopy()
         {
             // Arrange
@@ -357,8 +384,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.Received(1).CopyFile("source.txt", "dest.txt", false);
         }
 
+        [UnitTestAttribute(
+            Identifier = "E7EA3DD5-BEE7-4F5A-A57A-540646A6DF27",
+            Purpose = "Copy a file from SharePoint to the local file system",
+            PostCondition = "SharePoint receives one ReadAllBytes call for source.txt and the local destination file exists")]
         [Test]
-        [Description("CopyFile across providers reads and writes")]
         public void CopyFile_DifferentProviders_ReadsAndWrites()
         {
             // Arrange
@@ -373,8 +403,11 @@ namespace RoboClerk.Tests
             Assert.That(mockFileSystem.File.Exists(TestingHelpers.ConvertFilePath(@"C:\local\dest.txt")), Is.True);
         }
 
+        [UnitTestAttribute(
+            Identifier = "02DF62AE-7D41-48A1-8870-A6395BB4844A",
+            Purpose = "Move a file between two SharePoint paths with overwriting disabled",
+            PostCondition = "SharePoint receives one MoveFile call from source.txt to dest.txt with overwrite set to false")]
         [Test]
-        [Description("MoveFile within same provider uses native move")]
         public void MoveFile_SameProvider_UsesNativeMove()
         {
             // Arrange
@@ -387,8 +420,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.Received(1).MoveFile("source.txt", "dest.txt", false);
         }
 
+        [UnitTestAttribute(
+            Identifier = "6BA7B8EA-5AAA-4301-8A70-A0991B4BD83F",
+            Purpose = "Move a file from SharePoint to the local file system",
+            PostCondition = "SharePoint receives one read and one delete request for source.txt and the local destination file exists")]
         [Test]
-        [Description("MoveFile across providers copies then deletes")]
         public void MoveFile_DifferentProviders_CopiesAndDeletes()
         {
             // Arrange
@@ -404,8 +440,11 @@ namespace RoboClerk.Tests
             Assert.That(mockFileSystem.File.Exists(TestingHelpers.ConvertFilePath(@"C:\local\dest.txt")), Is.True);
         }
 
+        [UnitTestAttribute(
+            Identifier = "F7EB5BBC-9447-4373-A699-30F77D3EE3AA",
+            Purpose = "Request a relative path from a SharePoint directory to a local file",
+            PostCondition = "GetRelativePath throws an ArgumentException indicating that the paths use different file providers")]
         [Test]
-        [Description("GetRelativePath requires both paths use same provider")]
         public void GetRelativePath_DifferentProviders_ThrowsException()
         {
             // Arrange
@@ -417,8 +456,11 @@ namespace RoboClerk.Tests
             Assert.That(ex.Message, Does.Contain("different file providers"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "8479AE57-87AD-4648-889A-198CF6B5A765",
+            Purpose = "Calculate a relative path between two SharePoint paths",
+            PostCondition = "GetRelativePath returns subdir/file.txt without the SharePoint prefix")]
         [Test]
-        [Description("GetRelativePath works within same provider")]
         public void GetRelativePath_SameProvider_ReturnsRelativePath()
         {
             // Arrange
@@ -433,8 +475,11 @@ namespace RoboClerk.Tests
             Assert.That(relativePath, Is.EqualTo("subdir/file.txt"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "A3863D2E-A084-4098-95F9-489863D8FBA2",
+            Purpose = "Read a SharePoint file whose path contains a backslash",
+            PostCondition = "SharePoint receives one ReadAllText call for RoboClerk/test.txt and the caller receives the file content")]
         [Test]
-        [Description("Backslash paths are normalized to forward slashes")]
         public void ReadAllText_BackslashInSharePointPath_Normalized()
         {
             // Arrange
@@ -449,8 +494,11 @@ namespace RoboClerk.Tests
             mockSharePointProvider.Received(1).ReadAllText("RoboClerk/test.txt");
         }
 
+        [UnitTestAttribute(
+            Identifier = "8C717EFC-90EC-4B19-B59B-05C2D59378AD",
+            Purpose = "Call ReadAllText with an empty path",
+            PostCondition = "ReadAllText throws an ArgumentException")]
         [Test]
-        [Description("Empty path throws ArgumentException")]
         public void ReadAllText_EmptyPath_ThrowsException()
         {
             // Arrange
@@ -460,8 +508,11 @@ namespace RoboClerk.Tests
             Assert.Throws<ArgumentException>(() => smartProvider.ReadAllText(""));
         }
 
+        [UnitTestAttribute(
+            Identifier = "C1E01062-F335-40D7-9688-A3CD1A284622",
+            Purpose = "Call ReadAllText with a null path",
+            PostCondition = "ReadAllText throws an ArgumentException")]
         [Test]
-        [Description("Null path throws ArgumentException")]
         public void ReadAllText_NullPath_ThrowsException()
         {
             // Arrange
@@ -471,8 +522,11 @@ namespace RoboClerk.Tests
             Assert.Throws<ArgumentException>(() => smartProvider.ReadAllText(null));
         }
 
+        [UnitTestAttribute(
+            Identifier = "B97310AF-B2A8-4770-AA1B-E7FAB3EE27AC",
+            Purpose = "List the immediate subdirectories of a SharePoint directory",
+            PostCondition = "GetDirectories returns sp://RoboClerk/dir1 and sp://RoboClerk/dir2 in that order")]
         [Test]
-        [Description("GetDirectories returns directories with prefix preserved")]
         public void GetDirectories_SharePointPath_PreservesPrefix()
         {
             // Arrange
@@ -489,8 +543,11 @@ namespace RoboClerk.Tests
             Assert.That(dirs[1], Is.EqualTo("sp://RoboClerk/dir2"));
         }
 
+        [UnitTestAttribute(
+            Identifier = "EB166F86-FC05-49DF-A887-275B2BED8AC0",
+            Purpose = "Register SharePoint, Azure and S3 providers and read a file through each prefix",
+            PostCondition = "ReadAllText returns the corresponding provider's content for each of the three paths")]
         [Test]
-        [Description("Multiple specialized providers can be registered")]
         public void RegisterProvider_MultipleProviders_Success()
         {
             // Arrange

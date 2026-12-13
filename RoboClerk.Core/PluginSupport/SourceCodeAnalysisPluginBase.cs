@@ -190,6 +190,9 @@ namespace RoboClerk
         protected List<TestConfiguration> testConfigurations = new List<TestConfiguration>();
         protected List<string> sourceFiles = new List<string>();
         protected GitRepository gitRepo = null;
+
+        private readonly HashSet<Guid> unitTestGuids = new();
+        private readonly HashSet<string> unitTestTextIds = new(StringComparer.Ordinal);
         
         // Source providers for Git repository support
         private readonly List<ISourceProvider> sourceProviders = new List<ISourceProvider>();
@@ -201,6 +204,28 @@ namespace RoboClerk
         public SourceCodeAnalysisPluginBase(IFileProviderPlugin fileSystem)
             : base(fileSystem)
         {
+        }
+
+        protected void BeginUnitTestRefresh()
+        {
+            ClearAllItems();
+            unitTestGuids.Clear();
+            unitTestTextIds.Clear();
+        }
+
+        protected void AddUniqueUnitTest(UnitTestItem unitTest, int lineNumber)
+        {
+            // Compare GUIDs by value while preserving the original identifier for documentation.
+            bool isNew = Guid.TryParse(unitTest.ItemID, out var guid)
+                ? unitTestGuids.Add(guid)
+                : unitTestTextIds.Add(unitTest.ItemID);
+
+            if (!isNew)
+            {
+                throw new Exception($"Duplicate unit test identifier detected in {unitTest.UnitTestFileName} on line {lineNumber}. Ensure all unit tests have a unique identifier.");
+            }
+
+            unitTests.Add(unitTest);
         }
 
         public override void InitializePlugin(IConfiguration configuration)

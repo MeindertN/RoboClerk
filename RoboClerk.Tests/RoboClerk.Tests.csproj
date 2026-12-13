@@ -11,6 +11,7 @@
   <ItemGroup>
     <None Remove="TestingTest.java" />
     <None Remove="TestSOUPContentCreator.cs~RF419ef34.TMP" />
+    <EmbeddedResource Include="..\RoboClerk.Redmine\Configuration\RedmineSLMSPlugin.toml" LogicalName="RedmineSLMSPlugin.toml" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="10.1.1">

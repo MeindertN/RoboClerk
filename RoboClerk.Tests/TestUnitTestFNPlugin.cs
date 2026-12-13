@@ -529,6 +529,88 @@ function standalone_js_function_VERIFIES_standalone_js_functions_work() {
             Assert.That(tests[2].UnitTestAcceptanceCriteria == "standalone js functions work");
         }
 
+        private UnitTestFNPlugin CreatePluginWithIdentifiers(string first, string second)
+        {
+            var configPath = TestingHelpers.ConvertFilePath(@"c:\test\UnitTestFNPlugin.toml");
+            var config = fileSystem.File.ReadAllText(configPath)
+                .Replace("<PURPOSE>_VERIFIES_<POSTCONDITION>", "<PURPOSE>_ID_<IDENTIFIER>_VERIFIES_<POSTCONDITION>");
+            fileSystem.File.WriteAllText(configPath, config);
+            fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\temp\TestDummy.cs"), $$"""
+                class TestClass
+                {
+                    public void First_ID_{{first}}_VERIFIES_success() { }
+                    public void Second_ID_{{second}}_VERIFIES_success() { }
+                }
+                """);
+
+            var plugin = new UnitTestFNPlugin(new LocalFileSystemPlugin(fileSystem));
+            plugin.InitializePlugin(configuration);
+            return plugin;
+        }
+
+        [UnitTestAttribute(
+            Identifier = "161fb68c-f6da-43a7-a0a0-a1f4acc959a0",
+            Purpose = "Extract the same compact GUID in different cases from two method names",
+            PostCondition = "The plugin reports a duplicate unit test identifier")]
+        [Test]
+        public void RefreshItems_GuidIdentifiersDifferOnlyByCase_RejectsDuplicate()
+        {
+            const string id = "5ec188466cf74ec4bb9586d272c03642";
+            using var plugin = CreatePluginWithIdentifiers(id, id.ToUpperInvariant());
+
+            var error = Assert.Throws<Exception>(() => plugin.RefreshItems());
+
+            Assert.That(error.Message, Does.Contain("Duplicate unit test identifier"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "e7404fb5-cec1-4369-9832-5851bfe2f3d1",
+            Purpose = "Refresh two method names with distinct compact GUIDs twice",
+            PostCondition = "Each refresh returns both GUIDs in their original format and case")]
+        [Test]
+        public void RefreshItems_DistinctGuidIdentifiers_PreservesBothOnEachRefresh()
+        {
+            const string first = "8BE5798241EC475B9F2C9019AC9AB82C";
+            const string second = "0c461c1ae7644286ab835eac5317de74";
+            using var plugin = CreatePluginWithIdentifiers(first, second);
+
+            plugin.RefreshItems();
+            Assert.That(plugin.GetUnitTests().Select(test => test.ItemID), Is.EquivalentTo(new[] { first, second }));
+
+            plugin.RefreshItems();
+            Assert.That(plugin.GetUnitTests().Select(test => test.ItemID), Is.EquivalentTo(new[] { first, second }));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "5cd0759a-dfd7-470c-af73-8ea2f2d06a0a",
+            Purpose = "Extract identical text identifiers from two different method names",
+            PostCondition = "The plugin reports a duplicate unit test identifier")]
+        [Test]
+        public void RefreshItems_IdenticalTextIdentifiers_RejectsDuplicate()
+        {
+            using var plugin = CreatePluginWithIdentifiers("Ticket42", "Ticket42");
+
+            var error = Assert.Throws<Exception>(() => plugin.RefreshItems());
+
+            Assert.That(error.Message, Does.Contain("Duplicate unit test identifier"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "a6187c57-5c67-4363-b352-5c21abf3a5eb",
+            Purpose = "Refresh tests whose method names supply text identifiers that differ only in capitalization",
+            PostCondition = "Each refresh retains both identifiers with their original spelling")]
+        [Test]
+        public void RefreshItems_TextIdentifiersDifferOnlyByCase_PreservesBothOnEachRefresh()
+        {
+            using var plugin = CreatePluginWithIdentifiers("Ticket42", "ticket42");
+
+            plugin.RefreshItems();
+            Assert.That(plugin.GetUnitTests().Select(test => test.ItemID), Is.EquivalentTo(new[] { "Ticket42", "ticket42" }));
+
+            plugin.RefreshItems();
+            Assert.That(plugin.GetUnitTests().Select(test => test.ItemID), Is.EquivalentTo(new[] { "Ticket42", "ticket42" }));
+        }
+
         [UnitTestAttribute(
         Purpose = "UnitTestFNPlugin handles complex function masks with IDENTIFIER and TRACEID elements",
         Identifier = "61d4f6a4-4691-404b-ac54-944299cd7924",

@@ -1,210 +1,143 @@
-using NUnit.Framework;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
-using RoboClerk.Server.Services;
-using RoboClerk.Core;
+using NUnit.Framework;
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core.FileProviders;
+using RoboClerk.Server.Services;
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace RoboClerk.Tests.Server
 {
     [TestFixture]
-    [Description("Tests for the DataSourcesFactory that creates data source instances")]
     public class TestDataSourcesFactory
     {
-        private IServiceProvider mockServiceProvider;
-        private IPluginLoader mockPluginLoader;
-        private IFileProviderPlugin mockFileProvider;
-        private IConfiguration mockConfiguration;
-        private MockFileSystem mockFileSystem;
+        private IPluginLoader pluginLoader;
+        private IFileProviderPlugin fileProvider;
+        private IConfiguration configuration;
 
         [SetUp]
         public void Setup()
         {
-            mockPluginLoader = Substitute.For<IPluginLoader>();
-            mockFileProvider = Substitute.For<IFileProviderPlugin>();
-            mockConfiguration = Substitute.For<IConfiguration>();
-            
-            // Setup default configuration behavior
-            var checkpointConfig = new CheckpointConfig();
-            mockConfiguration.CheckpointConfig.Returns(checkpointConfig);
-            mockConfiguration.PluginDirs.Returns(new List<string> { "plugins" });
-            mockConfiguration.DataSourcePlugins.Returns(new List<string>());
-            
-            // Create mock file system
-            mockFileSystem = new MockFileSystem();
-            
-            // Create service provider with required services
-            var services = new ServiceCollection();
-            services.AddSingleton(mockPluginLoader);
-            services.AddSingleton(mockFileProvider);
-            services.AddSingleton(mockConfiguration);
-            mockServiceProvider = services.BuildServiceProvider();
+            pluginLoader = Substitute.For<IPluginLoader>();
+            fileProvider = Substitute.For<IFileProviderPlugin>();
+            configuration = Substitute.For<IConfiguration>();
+            configuration.CheckpointConfig.Returns(new CheckpointConfig());
+            configuration.PluginDirs.Returns(new List<string> { "plugins" });
+            configuration.DataSourcePlugins.Returns(new List<string>());
         }
 
         [UnitTestAttribute(
             Identifier = "866CB64A-2BD7-487D-BB3A-100BD6B8F706",
-            Purpose = "DataSourcesFactory is created successfully",
-            PostCondition = "Factory is initialized")]
+            Purpose = "Construct the factory before a project needs its data sources",
+            PostCondition = "Construction does not load plugins or access project files")]
         [Test]
-        public void CreateFactory_Success()
+        public void Constructor_DefersPluginAndFileAccess()
         {
-            // Arrange & Act
-            var factory = new DataSourcesFactory(mockServiceProvider);
+            _ = new DataSourcesFactory(pluginLoader, fileProvider);
 
-            // Assert
-            Assert.That(factory, Is.Not.Null);
+            Assert.That(pluginLoader.ReceivedCalls(), Is.Empty);
+            Assert.That(fileProvider.ReceivedCalls(), Is.Empty);
         }
 
         [UnitTestAttribute(
             Identifier = "87C99E85-0A32-45A1-85A0-F132F768C993",
-            Purpose = "CreateDataSources returns PluginDataSources when no checkpoint file",
-            PostCondition = "PluginDataSources instance is returned")]
+            Purpose = "Create data sources for a project without a checkpoint file",
+            PostCondition = "Plugin data sources are created without accessing any checkpoint files")]
         [Test]
         public void CreateDataSources_NoCheckpointFile_ReturnsPluginDataSources()
         {
-            // Arrange
-            var checkpointConfig = new CheckpointConfig { CheckpointFile = string.Empty };
-            mockConfiguration.CheckpointConfig.Returns(checkpointConfig);
-            
-            var factory = new DataSourcesFactory(mockServiceProvider);
+            var factory = new DataSourcesFactory(pluginLoader, fileProvider);
 
-            // Act
-            var dataSources = factory.CreateDataSources(mockConfiguration);
+            using var sources = factory.CreateDataSources(configuration) as PluginDataSources;
 
-            // Assert
-            Assert.That(dataSources, Is.Not.Null);
-            Assert.That(dataSources, Is.InstanceOf<PluginDataSources>());
+            Assert.That(sources, Is.Not.Null);
+            Assert.That(fileProvider.ReceivedCalls(), Is.Empty);
         }
 
         [UnitTestAttribute(
             Identifier = "CB6A8A40-C081-4DC3-8CD9-E7E486A85F91",
-            Purpose = "CreateDataSources returns CheckpointDataSources when checkpoint file specified",
-            PostCondition = "CheckpointDataSources instance is returned")]
+            Purpose = "Create data sources with a checkpoint file relative to the template directory",
+            PostCondition = "The checkpoint source reads the saved system requirement through the supplied file provider")]
         [Test]
         public void CreateDataSources_WithCheckpointFile_ReturnsCheckpointDataSources()
         {
-            // Arrange
-            // Create a mock file system with the checkpoint file
-            var checkpointFilePath = TestingHelpers.ConvertFilePath(@"C:\temp\checkpoint.json");
-            var checkpointContent = @"{
-                ""SystemRequirements"": [],
-                ""SoftwareRequirements"": [],
-                ""SoftwareSystemTests"": [],
-                ""UnitTests"": [],
-                ""Anomalies"": [],
-                ""SOUPs"": [],
-                ""Risks"": [],
-                ""DocumentationRequirements"": [],
-                ""DocContents"": [],
-                ""ExternalDependencies"": []
-            }";
-            
-            var fileSystemWithFile = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { checkpointFilePath, new MockFileData(checkpointContent) }
-            });
-            
-            var localFileProvider = new LocalFileSystemPlugin(fileSystemWithFile);
-            
-            var checkpointConfig = new CheckpointConfig { CheckpointFile = checkpointFilePath };
-            mockConfiguration.CheckpointConfig.Returns(checkpointConfig);
-            
-            // Create new service provider with the local file provider
-            var services = new ServiceCollection();
-            services.AddSingleton(mockPluginLoader);
-            services.AddSingleton<IFileProviderPlugin>(localFileProvider);
-            services.AddSingleton(mockConfiguration);
-            var serviceProvider = services.BuildServiceProvider();
-            
-            var factory = new DataSourcesFactory(serviceProvider);
+            var files = new MockFileSystem();
+            var directory = TestingHelpers.ConvertFilePath(@"C:\templates");
+            files.AddFile(files.Path.Combine(directory, "checkpoint.json"), new MockFileData("""
+                { "SystemRequirements": [{ "ItemID": "SR-42", "RequirementDescription": "Saved requirement" }] }
+                """));
+            configuration.TemplateDir.Returns(directory);
+            configuration.CheckpointConfig.CheckpointFile = "checkpoint.json";
+            var factory = new DataSourcesFactory(pluginLoader, new LocalFileSystemPlugin(files));
 
-            // Act
-            var dataSources = factory.CreateDataSources(mockConfiguration);
+            using var sources = factory.CreateDataSources(configuration) as CheckpointDataSources;
 
-            // Assert
-            Assert.That(dataSources, Is.Not.Null);
-            Assert.That(dataSources, Is.InstanceOf<CheckpointDataSources>());
+            Assert.That(sources, Is.Not.Null);
+            Assert.That(sources.GetSystemRequirement("SR-42").RequirementDescription, Is.EqualTo("Saved requirement"));
         }
 
         [UnitTestAttribute(
             Identifier = "8A9B3BD6-E136-401D-9797-400A9E1E1259",
-            Purpose = "CreateDataSources uses plugin loader from service provider",
-            PostCondition = "Plugin loader is retrieved from service provider")]
+            Purpose = "Load the configured data source using the injected plugin loader",
+            PostCondition = "The selected plugin is initialized with the project configuration and refreshed once")]
         [Test]
         public void CreateDataSources_UsesPluginLoader()
         {
-            // Arrange
-            var checkpointConfig = new CheckpointConfig { CheckpointFile = string.Empty };
-            mockConfiguration.CheckpointConfig.Returns(checkpointConfig);
-            
-            var factory = new DataSourcesFactory(mockServiceProvider);
+            var plugin = Substitute.For<IDataSourcePlugin>();
+            configuration.DataSourcePlugins.Returns(new List<string> { "TestSource" });
+            pluginLoader.LoadByName<IDataSourcePlugin>("plugins", "TestSource", Arg.Any<Action<IServiceCollection>>())
+                .Returns(plugin);
+            var factory = new DataSourcesFactory(pluginLoader, fileProvider);
 
-            // Act
-            var dataSources = factory.CreateDataSources(mockConfiguration);
+            using var sources = (PluginDataSources)factory.CreateDataSources(configuration);
 
-            // Assert - verify service was resolved (indirectly by not throwing)
-            Assert.That(dataSources, Is.Not.Null);
+            pluginLoader.Received(1).LoadByName<IDataSourcePlugin>("plugins", "TestSource", Arg.Any<Action<IServiceCollection>>());
+            plugin.Received(1).InitializePlugin(configuration);
+            plugin.Received(1).RefreshItems();
         }
 
         [UnitTestAttribute(
             Identifier = "287BBB47-2A5B-42A9-B2EA-1313C4061132",
-            Purpose = "CreateDataSources uses file provider from service provider",
-            PostCondition = "File provider is retrieved from service provider")]
+            Purpose = "Read a template from the data sources returned by the factory",
+            PostCondition = "The supplied file provider combines the project path and reads the requested template")]
         [Test]
         public void CreateDataSources_UsesFileProvider()
         {
-            // Arrange
-            var checkpointConfig = new CheckpointConfig { CheckpointFile = string.Empty };
-            mockConfiguration.CheckpointConfig.Returns(checkpointConfig);
-            
-            var factory = new DataSourcesFactory(mockServiceProvider);
+            const string directory = "sp://project/templates";
+            const string path = directory + "/section.adoc";
+            configuration.TemplateDir.Returns(directory);
+            fileProvider.Combine(directory, "section.adoc").Returns(path);
+            fileProvider.ReadAllText(path).Returns("Project section");
+            var factory = new DataSourcesFactory(pluginLoader, fileProvider);
 
-            // Act
-            var dataSources = factory.CreateDataSources(mockConfiguration);
+            using var sources = (PluginDataSources)factory.CreateDataSources(configuration);
 
-            // Assert - verify service was resolved (indirectly by not throwing)
-            Assert.That(dataSources, Is.Not.Null);
+            Assert.That(sources.GetTemplateFile("section.adoc"), Is.EqualTo("Project section"));
+            fileProvider.Received(1).ReadAllText(path);
         }
 
         [UnitTestAttribute(
             Identifier = "5F75EBA1-107D-46C3-8B26-512F59F6E3C0",
-            Purpose = "CreateDataSources throws when plugin loader is missing",
-            PostCondition = "Exception is thrown")]
+            Purpose = "Construct the factory without a plugin loader",
+            PostCondition = "Construction throws an argument error naming the missing plugin loader")]
         [Test]
-        public void CreateDataSources_MissingPluginLoader_Throws()
+        public void Constructor_MissingPluginLoader_Throws()
         {
-            // Arrange - Create service provider without plugin loader
-            var services = new ServiceCollection();
-            services.AddSingleton(mockFileProvider);
-            var incompleteServiceProvider = services.BuildServiceProvider();
-            
-            var factory = new DataSourcesFactory(incompleteServiceProvider);
-
-            // Act & Assert
-            Assert.Throws<InvalidOperationException>(() => factory.CreateDataSources(mockConfiguration));
+            var error = Assert.Throws<ArgumentNullException>(() => new DataSourcesFactory(null, fileProvider));
+            Assert.That(error.ParamName, Is.EqualTo("pluginLoader"));
         }
 
         [UnitTestAttribute(
             Identifier = "3551342A-3EC3-41D8-909C-AB9F4375F233",
-            Purpose = "CreateDataSources throws when file provider is missing",
-            PostCondition = "Exception is thrown")]
+            Purpose = "Construct the factory without a file provider",
+            PostCondition = "Construction throws an argument error naming the missing file provider")]
         [Test]
-        public void CreateDataSources_MissingFileProvider_Throws()
+        public void Constructor_MissingFileProvider_Throws()
         {
-            // Arrange - Create service provider without file provider
-            var services = new ServiceCollection();
-            services.AddSingleton(mockPluginLoader);
-            var incompleteServiceProvider = services.BuildServiceProvider();
-            
-            var factory = new DataSourcesFactory(incompleteServiceProvider);
-
-            // Act & Assert
-            Assert.Throws<InvalidOperationException>(() => factory.CreateDataSources(mockConfiguration));
+            var error = Assert.Throws<ArgumentNullException>(() => new DataSourcesFactory(pluginLoader, null));
+            Assert.That(error.ParamName, Is.EqualTo("fileProvider"));
         }
     }
 }

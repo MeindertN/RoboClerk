@@ -15,15 +15,16 @@ namespace RoboClerk.SharePointFileProvider
     /// SharePoint file provider plugin that provides access to SharePoint Online document libraries
     /// using Microsoft Graph SDK with OAuth2 authentication.
     /// </summary>
-    public class SharePointFileProviderPlugin : FileProviderPluginBase
+    public class SharePointFileProviderPlugin : FileProviderPluginBase, IDisposable
     {
         private string siteUrl = string.Empty;
         private string clientId = string.Empty;
         private string clientSecret = string.Empty;
         private string tenantId = string.Empty;
         private string driveId = string.Empty;
-        private GraphServiceClient graphClient = null!;
-        private IFileProviderPlugin fileSystem = null!;
+        private GraphServiceClient? graphClient;
+        private readonly IFileProviderPlugin fileSystem;
+        private GraphServiceClient Client => graphClient ?? throw new InvalidOperationException("SharePoint provider is not initialized.");
 
         public SharePointFileProviderPlugin(IFileProviderPlugin localFileSystem)
         {
@@ -54,7 +55,7 @@ namespace RoboClerk.SharePointFileProvider
 
                 // Initialize Graph client with OAuth2 authentication
                 var credential = new ClientSecretCredential(tenantId, clientId, clientSecret);
-                graphClient = new GraphServiceClient(credential);
+                Interlocked.Exchange(ref graphClient, new GraphServiceClient(credential))?.Dispose();
 
                 logger.Info($"SharePoint provider initialized for site: {siteUrl}, Drive ID: {driveId}");
             }
@@ -64,6 +65,8 @@ namespace RoboClerk.SharePointFileProvider
                 throw;
             }
         }
+
+        public void Dispose() => Interlocked.Exchange(ref graphClient, null)?.Dispose();
 
         /// <summary>
         /// Gets the configuration table from the specified file.
@@ -544,7 +547,7 @@ namespace RoboClerk.SharePointFileProvider
             try
             {
                 var normalizedPath = path.TrimStart('/').TrimEnd('/');
-                return await graphClient.Drives[driveId].Root.ItemWithPath(normalizedPath).GetAsync();
+                return await Client.Drives[driveId].Root.ItemWithPath(normalizedPath).GetAsync();
             }
             catch (ServiceException ex) when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.NotFound)
             {
@@ -555,7 +558,7 @@ namespace RoboClerk.SharePointFileProvider
         private async Task<byte[]> GetFileContentAsync(string path)
         {
             var normalizedPath = path.TrimStart('/').TrimEnd('/');
-            var content = await graphClient.Drives[driveId].Root.ItemWithPath(normalizedPath).Content.GetAsync();
+            using var content = await Client.Drives[driveId].Root.ItemWithPath(normalizedPath).Content.GetAsync();
             if (content == null)
             {
                 return Array.Empty<byte>();
@@ -576,7 +579,7 @@ namespace RoboClerk.SharePointFileProvider
                 if (content.Length < 4 * 1024 * 1024)
                 {
                     // PUT /drive/root:/normalizedPath:/content  (binary stream)
-                    await graphClient
+                    await Client
                         .Drives[driveId]
                         .Root
                         .ItemWithPath(normalizedPath)
@@ -586,7 +589,7 @@ namespace RoboClerk.SharePointFileProvider
                 else
                 {
                     // >4MB: upload session + chunks
-                    var uploadSession = await graphClient
+                    var uploadSession = await Client
                         .Drives[driveId]
                         .Root
                         .ItemWithPath(normalizedPath)
@@ -605,7 +608,7 @@ namespace RoboClerk.SharePointFileProvider
 
                     using var largeStream = new MemoryStream(content);
                     var maxChunkSize = 320 * 1024; // 320KB
-                    var task = new LargeFileUploadTask<DriveItem>(uploadSession, largeStream, maxChunkSize, graphClient.RequestAdapter);
+                    var task = new LargeFileUploadTask<DriveItem>(uploadSession, largeStream, maxChunkSize, Client.RequestAdapter);
                     await task.UploadAsync();
                 }
             }
@@ -636,19 +639,19 @@ namespace RoboClerk.SharePointFileProvider
                 Folder = new Folder()
             };
             
-            await graphClient.Drives[driveId].Root.ItemWithPath(normalizedParentPath).Children.PostAsync(driveItem);
+            await Client.Drives[driveId].Root.ItemWithPath(normalizedParentPath).Children.PostAsync(driveItem);
         }
 
         private async Task DeleteItemAsync(string path)
         {
             var normalizedPath = path.TrimStart('/').TrimEnd('/');
-            await graphClient.Drives[driveId].Root.ItemWithPath(normalizedPath).DeleteAsync();
+            await Client.Drives[driveId].Root.ItemWithPath(normalizedPath).DeleteAsync();
         }
 
         private async Task<DriveItemCollectionResponse?> GetItemsInFolderAsync(string path)
         {
             var normalizedPath = path.TrimStart('/').TrimEnd('/');
-            return await graphClient.Drives[driveId].Root.ItemWithPath(normalizedPath).Children.GetAsync();
+            return await Client.Drives[driveId].Root.ItemWithPath(normalizedPath).Children.GetAsync();
         }
 
         private bool MatchesPattern(string fileName, string pattern)

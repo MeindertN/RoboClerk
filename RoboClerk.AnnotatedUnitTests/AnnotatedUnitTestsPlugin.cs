@@ -66,7 +66,7 @@ namespace RoboClerk.AnnotatedUnitTests
 
         public override void RefreshItems()
         {
-            ClearAllItems();
+            BeginUnitTestRefresh();
             // Use the optimized approach: iterate through configurations and their associated files
             foreach (var testConfig in TestConfigurations)
             {
@@ -288,14 +288,14 @@ namespace RoboClerk.AnnotatedUnitTests
         {
             return lang switch
             {
-                // C# attributes with optional named args (name_equals) and any expression value
+                // Match one C# attribute list at a time so each name and argument belongs to a single @attr.
                 Lang.CSharp => @"
 ; pattern 1: method + attribute (no per-arg captures)
 (
   (method_declaration
     (attribute_list
       (attribute name: (_) @attr_name) @attr
-    )+
+    )
     name: (identifier) @method_name
   ) @method_decl
 )
@@ -315,7 +315,7 @@ namespace RoboClerk.AnnotatedUnitTests
           )
         )
       ) @attr
-    )+
+    )
   ) @method_decl
 )
 ",
@@ -602,10 +602,7 @@ namespace RoboClerk.AnnotatedUnitTests
                 unitTest.ItemRevision = File.GetLastWriteTime(fileName).ToString("yyyy/MM/dd HH:mm:ss");
             }
 
-            if (unitTests.Exists(x => x.ItemID == unitTest.ItemID))
-                throw new Exception($"Duplicate unit test identifier detected in {unitTest.UnitTestFileName} in the annotation starting on line {lineNumber}. Ensure all unit tests have a unique identifier.");
-
-            unitTests.Add(unitTest);
+            AddUniqueUnitTest(unitTest, lineNumber);
             
             if (!string.IsNullOrEmpty(projectName))
             {

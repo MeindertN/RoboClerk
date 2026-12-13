@@ -2025,6 +2025,28 @@ namespace RoboClerk.Redmine.Tests
         #region Custom Field Filtering Tests
 
         [UnitTestAttribute(
+            Identifier = "7d350278-dd55-4f68-bd0c-a5021a8b4d4f",
+            Purpose = "Verify the bundled Redmine configuration imports demo requirements for both US region labels and EU.",
+            PostCondition = "Ticket 10 retains Data Management, US and EU requirements keep their functional areas, and IOWA is excluded.")]
+        [Test]
+        public void TestBundledReleaseRegionsPreserveFunctionalAreas()
+        {
+            fileSystem.AddFileFromEmbeddedResource(configPath, typeof(TestRedminePlugin).Assembly, "RedmineSLMSPlugin.toml");
+            plugin.InitializePlugin(configuration);
+            SetupIssues(
+                CreateIssue(10, "SoftwareRequirement", ("ReleaseRegion", "USA"), ("Functional Area", "Data Management")),
+                CreateIssue(4, "SoftwareRequirement", ("ReleaseRegion", "US"), ("Functional Area", "Risk Control Measure")),
+                CreateIssue(26, "SoftwareRequirement", ("ReleaseRegion", "EU"), ("Functional Area", "User Interface")),
+                CreateIssue(12, "SoftwareRequirement", ("ReleaseRegion", "IOWA"), ("Functional Area", "Performance")));
+
+            plugin.RefreshItems();
+
+            Assert.That(plugin.GetSoftwareRequirements().Select(item => (item.ItemID, item.ItemCategory)),
+                Is.EquivalentTo(new[] { ("10", "Data Management"), ("4", "Risk Control Measure"), ("26", "User Interface") }));
+            Assert.That(plugin.GetEliminatedSoftwareRequirements().Single().ItemID, Is.EqualTo("12"));
+        }
+
+        [UnitTestAttribute(
         Identifier = "I1J2K3L4-5678-9012-I567-890123ABCDEF",
         Purpose = "ShouldIgnoreIssue correctly filters items based on custom field values",
         PostCondition = "Items are correctly filtered based on custom field inclusion and exclusion rules")]

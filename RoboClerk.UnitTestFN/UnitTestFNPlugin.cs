@@ -280,16 +280,12 @@ namespace RoboClerk
                 unitTest.ItemLastUpdated = File.GetLastWriteTime(fileName);
                 unitTest.ItemRevision = File.GetLastWriteTime(fileName).ToString("yyyy/MM/dd HH:mm:ss");
             }
-            if (unitTests.FindIndex(x => x.ItemID == unitTest.ItemID) != -1)
-            {
-                throw new Exception($"Duplicate unit test identifier detected in {shortFileName} in the annotation starting on line {lineNumber}. Check other unit tests to ensure all unit tests have a unique identifier.");
-            }
-            unitTests.Add(unitTest);
+            AddUniqueUnitTest(unitTest, lineNumber);
         }
 
         public override void RefreshItems()
         {
-            ClearAllItems();
+            BeginUnitTestRefresh();
             // Use the optimized approach: iterate through configurations and their associated files
             foreach (var testConfig in TestConfigurations)
             {

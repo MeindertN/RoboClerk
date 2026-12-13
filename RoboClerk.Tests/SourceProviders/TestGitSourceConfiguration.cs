@@ -9,7 +9,7 @@ namespace RoboClerk.Tests
     public class TestGitSourceConfiguration
     {
         [UnitTestAttribute(
-            Identifier = "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+            Identifier = "fbb8875c-b4a2-4cf9-a0ff-e217c30d6637",
             Purpose = "Verify GitSourceConfiguration validates successfully with valid HTTPS URL",
             PostCondition = "No exception is thrown")]
         [Test]
@@ -27,7 +27,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "b2c3d4e5-f6a7-8901-bcde-f23456789012",
+            Identifier = "6cee92a3-0abd-4091-a7ca-3c8e4308b84e",
             Purpose = "Verify GitSourceConfiguration validates successfully with SSH URL",
             PostCondition = "No exception is thrown")]
         [Test]

@@ -129,10 +129,10 @@ namespace RoboClerk.Tests.Server
 
         [UnitTestAttribute(
             Identifier = "459670d5-de60-4ccb-9a24-5bf0d8d3951c",
-            Purpose = "LoadSharePointProject (legacy) returns BadRequest when validation fails",
-            PostCondition = "BadRequestObjectResult is returned and project is unloaded")]
+            Purpose = "Handle a project that is no longer loaded when Word validation runs",
+            PostCondition = "A bad request is returned without unloading a possible replacement session by ID")]
         [Test]
-        public async Task LoadSharePointProject_LegacyValidationFail_ReturnsBadRequestAndUnloads()
+        public async Task LoadSharePointProject_LegacyValidationFail_DoesNotUnloadReplacement()
         {
             // Arrange
             var request = new LoadProjectRequest { ProjectPath = "sp://path", SPDriveId = "drive1" };
@@ -146,7 +146,7 @@ namespace RoboClerk.Tests.Server
             // Assert
             var badRequestResult = result.Result as BadRequestObjectResult;
             Assert.That(badRequestResult, Is.Not.Null);
-            await mockProjectManager.Received(1).UnloadProjectAsync("proj1");
+            await mockProjectManager.DidNotReceive().UnloadProjectAsync("proj1");
         }
 
         [UnitTestAttribute(

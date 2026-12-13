@@ -141,7 +141,7 @@ namespace RoboClerk.Server.Controllers
                 var isValid = projectManager.ValidateProjectForWordAddInAsync(result.ProjectId!, effectiveRequest);
                 if (!isValid)
                 {
-                    await projectManager.UnloadProjectAsync(result.ProjectId!);
+                    // The session is already gone. Another load may now own the same ID.
                     return BadRequest(new ProjectLoadResult 
                     { 
                         Success = false, 

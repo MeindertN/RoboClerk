@@ -7,6 +7,7 @@ using RoboClerk.ContentCreators;
 using RoboClerk.Core.FileProviders;
 using RoboClerk.Server.Configuration;
 using RoboClerk.Server.Services;
+using RoboClerk.Server.Services.Projects;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using System.IO.Abstractions;
 using System.Reflection;
@@ -50,7 +51,7 @@ try
     builder.Services.AddSingleton(serverConfig);
 
     // Register RoboClerk dependencies
-    RegisterRoboClerkServices(builder.Services, args);
+    RegisterRoboClerkServices(builder.Services, args, serverConfig);
 
     var app = builder.Build();
 
@@ -236,21 +237,6 @@ static void ConfigureGracefulShutdown(WebApplication app, NLog.Logger logger)
     lifetime.ApplicationStopping.Register(() =>
     {
         logger.Info("RoboClerk Server is shutting down...");
-        
-        // Get project manager to cleanup loaded projects
-        try
-        {
-            var projectManager = app.Services.GetService<RoboClerk.Server.Services.IProjectManager>();
-            if (projectManager != null)
-            {
-                logger.Info("Cleaning up loaded projects...");
-                // ProjectManager should handle cleanup in its Dispose/destructor
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.Warn(ex, "Error during shutdown cleanup");
-        }
     });
 
     lifetime.ApplicationStopped.Register(() =>
@@ -300,7 +286,7 @@ static Dictionary<string, string> GetConfigOptions(IEnumerable<string> commandli
     return options;
 }
 
-static void RegisterRoboClerkServices(IServiceCollection services, string[] args)
+static void RegisterRoboClerkServices(IServiceCollection services, string[] args, ServerConfiguration serverConfig)
 {
     try
     {
@@ -315,11 +301,6 @@ static void RegisterRoboClerkServices(IServiceCollection services, string[] args
                 }
 
                 var commandlineOptions = GetConfigOptionsForRoboClerk(options.ConfigurationOptions);
-                
-                // Get server configuration to inject SharePoint settings into RoboClerk configuration
-                // Note: ServerConfiguration has already been registered as a singleton before this method is called
-                var serviceProvider = services.BuildServiceProvider();
-                var serverConfig = serviceProvider.GetRequiredService<ServerConfiguration>();
                 
                 // Supply missing SharePoint IDs from server configuration.
                 if (!commandlineOptions.ContainsKey("SPClientId") && !string.IsNullOrEmpty(serverConfig.SharePoint.ClientId))
@@ -349,23 +330,15 @@ static void RegisterRoboClerkServices(IServiceCollection services, string[] args
                     services.AddTransient<IFileProviderPlugin>(x => new LocalFileSystemPlugin(new FileSystem()));
                     services.AddTransient<IFileSystem, FileSystem>();
                     services.AddSingleton<IPluginLoader, PluginLoader>();
-                    services.AddSingleton<ITraceabilityAnalysis, TraceabilityAnalysis>();
 
-                    // Register the content creator factory
-                    services.AddSingleton<IContentCreatorFactory>(serviceProvider =>
-                        new ContentCreatorFactory(serviceProvider, serviceProvider.GetRequiredService<ITraceabilityAnalysis>()));
-
-                    // Register content creator metadata service (no dependencies needed!)
+                    // Only metadata is global. Each project registers its own creators and trace analysis.
                     services.AddSingleton<IContentCreatorMetadataService, ContentCreatorMetadataService>();
 
                     // Register SharePoint service
                     services.AddSingleton<ISharePointService, SharePointService>();
 
-                    // Register project manager service
+                    services.AddSingleton<IProjectServiceProviderFactory, ProjectServiceProviderFactory>();
                     services.AddSingleton<IProjectManager, ProjectManager>();
-
-                    // Register data sources factory
-                    services.AddTransient<IDataSourcesFactory, DataSourcesFactory>();
 
                     // Register configuration instance
                     services.AddSingleton<IConfiguration>(roboclerkConfig);

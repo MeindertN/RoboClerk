@@ -1,15 +1,14 @@
 ﻿using RoboClerk.Core.Configuration;
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
 using System.Text.Json;
 
 namespace RoboClerk
 {
-    public class CheckpointDataSources : DataSourcesBase
+    public class CheckpointDataSources : DataSourcesBase, IDisposable
     {
         private CheckpointDataStorage dataStorage = new CheckpointDataStorage();
-        private IDataSources? pluginDatasource = null;
+        private readonly PluginDataSources pluginDatasource;
         private string checkpointFile = string.Empty;
 
         public CheckpointDataSources(IConfiguration configuration, IPluginLoader pluginLoader, IFileProviderPlugin fileSystem, string checkpointFile)
@@ -17,8 +16,21 @@ namespace RoboClerk
         {
             logger.Info($"RoboClerk is using the following checkpoint file in the template directory to read its input data: {checkpointFile}");
             pluginDatasource = new PluginDataSources(configuration, pluginLoader, fileSystem);
-            SetFileSource(checkpointFile);
-            ChangeUpdatedItems();
+            try
+            {
+                SetFileSource(checkpointFile);
+                ChangeUpdatedItems();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            pluginDatasource.Dispose();
         }
 
         public void SetFileSource(string fileName)
@@ -28,7 +40,8 @@ namespace RoboClerk
             {
                 throw new Exception($"Could not find checkpoint file \"{checkpointFile}\". Unable to continue.");
             }
-            dataStorage = JsonSerializer.Deserialize<CheckpointDataStorage>(GetFileStreamFromTemplateDir(fileName));
+            using var stream = GetFileStreamFromTemplateDir(fileName);
+            dataStorage = JsonSerializer.Deserialize<CheckpointDataStorage>(stream);
         }
 
         public override void RefreshDataSources()

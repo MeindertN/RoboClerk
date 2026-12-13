@@ -269,4 +269,5 @@ ConvertTextile = true
 	#TestVersion = ["0.5.0"]
 
 [IncludedItemFilter]
-	ReleaseRegion = ["EU","US"]
+	# The demo project uses both US and USA. Filters match each value exactly.
+	ReleaseRegion = ["EU","US","USA"]

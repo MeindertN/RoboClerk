@@ -94,6 +94,91 @@ class TestClass {
 
         #region C# Language Support Tests
 
+        private UnitTestItem[] ReadCSharpAnnotations(string source)
+        {
+            fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\temp\TestDummy.cs"), source);
+            using var plugin = new AnnotatedUnitTestPlugin(fileProviderPlugin);
+            plugin.InitializePlugin(configuration);
+            plugin.RefreshItems();
+            return plugin.GetUnitTests().ToArray();
+        }
+
+        [UnitTestAttribute(
+            Identifier = "5d58ac0a-7533-4621-aea5-b1a72c681cc2",
+            Purpose = "Extract C# test metadata with the configured attribute before or after the NUnit Test attribute",
+            PostCondition = "Each method produces exactly one record with its own identifier, purpose and postcondition")]
+        [Test]
+        public void RefreshItems_CSharpAttributeOrder_ExtractsEachTestOnce()
+        {
+            var tests = ReadCSharpAnnotations("""
+                class TestClass
+                {
+                    [Test]
+                    [TestingAttribute(Identifier = "A", Purpose = "First", PostCondition = "First result")]
+                    public void TestFirst() { }
+
+                    [TestingAttribute(Identifier = "B", Purpose = "Second", PostCondition = "Second result")]
+                    [Test]
+                    public void AnnotationFirst() { }
+                }
+                """);
+
+            Assert.That(tests.Select(t => (t.UnitTestFunctionName, t.ItemID, t.UnitTestPurpose, t.UnitTestAcceptanceCriteria)),
+                Is.EquivalentTo(new[]
+                {
+                    ("TestFirst", "A", "First", "First result"),
+                    ("AnnotationFirst", "B", "Second", "Second result")
+                }));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "03429343-36f8-48a6-90e3-c212f05ab92b",
+            Purpose = "Extract a C# annotation in a shared attribute list surrounded by unrelated attributes",
+            PostCondition = "Only the configured attribute supplies the test metadata and trace link")]
+        [Test]
+        public void RefreshItems_CSharpSharedAttributeList_KeepsArgumentsWithTheirAttribute()
+        {
+            var tests = ReadCSharpAnnotations("""
+                class TestClass
+                {
+                    [Other(Identifier = "Ignored", Purpose = "Wrong purpose")]
+                    [Test, TestingAttribute(Identifier = "C", Purpose = "Expected", PostCondition = "Result", TraceID = "REQ-1")]
+                    [Another(PostCondition = "Wrong result", TraceID = "REQ-2")]
+                    public void SharedList() { }
+                }
+                """);
+
+            Assert.That(tests, Has.Length.EqualTo(1));
+            Assert.That(tests[0].UnitTestFunctionName, Is.EqualTo("SharedList"));
+            Assert.That(tests[0].ItemID, Is.EqualTo("C"));
+            Assert.That(tests[0].UnitTestPurpose, Is.EqualTo("Expected"));
+            Assert.That(tests[0].UnitTestAcceptanceCriteria, Is.EqualTo("Result"));
+            Assert.That(tests[0].LinkedItems.Select(link => (link.TargetID, link.LinkType)),
+                Is.EqualTo(new[] { ("REQ-1", ItemLinkType.UnitTests) }));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "5c627772-4d54-4d8e-9f22-600127549bb7",
+            Purpose = "Validate a C# test annotation when a neighboring attribute supplies the missing field",
+            PostCondition = "The plugin reports the missing PostCondition on the annotated method")]
+        [Test]
+        public void RefreshItems_CSharpMissingField_CannotBorrowFromAnotherAttribute()
+        {
+            var exception = Assert.Throws<Exception>(() => ReadCSharpAnnotations("""
+                class TestClass
+                {
+                    [Test]
+                    [Other(PostCondition = "Unrelated")]
+                    [TestingAttribute(Identifier = "D", Purpose = "Missing result")]
+                    public void MissingField() { }
+                }
+                """));
+
+            Assert.That(exception.Message, Does.Contain("Required field(s) missing from TestingAttribute"));
+            Assert.That(exception.Message, Does.Contain("MissingField"));
+            Assert.That(exception.Message, Does.EndWith(": PostCondition"));
+        }
+
         [UnitTestAttribute(
         Purpose = "AnnotatedUnitTestPlugin is created, refresh is called",
         Identifier = "1C2B7995-DFDF-466B-96D8-B8165VFC28C8",
@@ -336,6 +421,60 @@ public void TestWithSpecialCharacters()
             Assert.That(tests[0].UnitTestPurpose.Contains("quotes"));
             Assert.That(tests[0].UnitTestPurpose.Contains("\n"));
             Assert.That(tests[0].UnitTestPurpose.Contains("\t"));
+        }
+
+        private UnitTestItem[] ReadAnnotatedIdentifiers(string first, string second)
+        {
+            return ReadCSharpAnnotations($$"""
+                class TestClass
+                {
+                    [TestingAttribute(Identifier = "{{first}}", Purpose = "First", PostCondition = "First result")]
+                    public void FirstTest() { }
+
+                    [TestingAttribute(Identifier = "{{second}}", Purpose = "Second", PostCondition = "Second result")]
+                    public void SecondTest() { }
+                }
+                """);
+        }
+
+        [UnitTestAttribute(
+            Identifier = "9f9967c8-0852-4ce5-9616-88d3ee2194d4",
+            Purpose = "Check two annotations that spell the same GUID with different capitalization",
+            PostCondition = "The plugin reports a duplicate unit test identifier")]
+        [Test]
+        public void RefreshItems_GuidIdentifiersDifferOnlyByCase_RejectsDuplicate()
+        {
+            const string id = "8be57982-41ec-475b-9f2c-9019ac9ab82c";
+
+            var error = Assert.Throws<Exception>(() => ReadAnnotatedIdentifiers(id, id.ToUpperInvariant()));
+
+            Assert.That(error.Message, Does.Contain("Duplicate unit test identifier"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "448df61e-d0da-46f4-8cb0-d52426dedcfa",
+            Purpose = "Check two annotations that supply the same GUID with and without hyphens",
+            PostCondition = "The plugin reports a duplicate unit test identifier")]
+        [Test]
+        public void RefreshItems_EquivalentGuidFormats_RejectsDuplicate()
+        {
+            const string id = "0c461c1a-e764-4286-ab83-5eac5317de74";
+
+            var error = Assert.Throws<Exception>(() => ReadAnnotatedIdentifiers(id, id.Replace("-", "")));
+
+            Assert.That(error.Message, Does.Contain("Duplicate unit test identifier"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "150d928b-adeb-4424-9392-f34f740b9d23",
+            Purpose = "Check non-GUID annotation identifiers that differ only in capitalization",
+            PostCondition = "The plugin keeps both identifiers with their original spelling")]
+        [Test]
+        public void RefreshItems_TextIdentifiersDifferOnlyByCase_PreservesBoth()
+        {
+            var tests = ReadAnnotatedIdentifiers("Ticket-42", "ticket-42");
+
+            Assert.That(tests.Select(test => test.ItemID), Is.EquivalentTo(new[] { "Ticket-42", "ticket-42" }));
         }
 
         [UnitTestAttribute(

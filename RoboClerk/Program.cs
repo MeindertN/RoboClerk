@@ -7,7 +7,6 @@ using RoboClerk.Core.FileProviders;
 using RoboClerk.ContentCreators;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.IO.Abstractions;
 using System.Linq;
 using System.Reflection;
@@ -52,40 +51,7 @@ namespace RoboClerk
             }
         }
 
-        internal static void RegisterContentCreators(IServiceCollection services)
-        {
-            ArgumentNullException.ThrowIfNull(services);
-
-            // Get the assembly containing the content creators            
-            var currentDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!;
-            var otherAssemblyPath = Path.Combine(currentDir, "RoboClerk.Core.dll");
-            var assembly = Assembly.LoadFrom(otherAssemblyPath);
-
-            // Find all types that implement IContentCreator
-            var contentCreatorTypes = assembly.GetTypes()
-                .Where(t => typeof(IContentCreator).IsAssignableFrom(t) && 
-                           !t.IsInterface && 
-                           !t.IsAbstract &&
-                           !t.IsGenericType)
-                .ToList();
-
-            var logger = NLog.LogManager.GetCurrentClassLogger();
-            logger.Debug($"Found {contentCreatorTypes.Count} content creator types to register");
-
-            foreach (var type in contentCreatorTypes)
-            {
-                try
-                {
-                    // Register each content creator as transient
-                    services.AddTransient(type);
-                    logger.Debug($"Registered content creator: {type.Name}");
-                }
-                catch (Exception ex)
-                {
-                    logger.Warn($"Failed to register content creator {type.Name}: {ex.Message}");
-                }
-            }
-        }
+        internal static void RegisterContentCreators(IServiceCollection services) => services.AddContentCreators();
 
         internal static void RegisterAIPlugin(IServiceCollection services, IConfiguration config, IPluginLoader pluginLoader)
         {
@@ -252,9 +218,7 @@ namespace RoboClerk
             services.AddSingleton(loader);
             services.AddSingleton<ITraceabilityAnalysis, TraceabilityAnalysis>();
             services.AddSingleton<IRoboClerkCore, RoboClerkTextCore>();
-            services.AddTransient<IWebResources, WebResources>();
             RegisterContentCreators(services);
-            services.AddSingleton<IContentCreatorFactory, ContentCreatorFactory>();
 
             string checkpoint = config.CheckpointConfig.CheckpointFile;
             if (string.IsNullOrEmpty(checkpoint))

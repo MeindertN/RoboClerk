@@ -12,9 +12,6 @@ using NLog.Targets;
 using RoboClerk.ContentCreators;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestPlatform.TestHost;
-using System.Linq;
-using System.Reflection;
-using System.IO;
 using RoboClerk.Core;
 using AngleSharp.Text;
 
@@ -31,6 +28,7 @@ namespace RoboClerk.Tests
         private ITraceabilityAnalysis traceAnalysis = null;
         private IFileProviderPlugin fileProviderPlugin = null;
         private IContentCreatorFactory contentCreatorFactory = null;
+        private ServiceProvider serviceProvider;
         private IAISystemPlugin ai = null;
 
         [SetUp]
@@ -53,44 +51,14 @@ namespace RoboClerk.Tests
             serviceCollection.AddSingleton<ITraceabilityAnalysis>(x => traceAnalysis);
             serviceCollection.AddSingleton<IDataSources>(x => dataSources);
             serviceCollection.AddTransient<IWebResources>(x => Substitute.For<IWebResources>());
-            RegisterContentCreators(serviceCollection);
-            var serviceProvider = serviceCollection.BuildServiceProvider();
-            contentCreatorFactory = new ContentCreatorFactory(serviceProvider, traceAnalysis);
+            serviceCollection.AddContentCreators();
+            serviceProvider = serviceCollection.BuildServiceProvider();
+            contentCreatorFactory = serviceProvider.GetRequiredService<IContentCreatorFactory>();
             ItemTemplateFactory.ClearCache();  //important so we don't share pre-compiled templates between tests
         }
 
-        private static void RegisterContentCreators(IServiceCollection services)
-        {
-            // Get the assembly containing the content creators
-            string pathToMainAssembly = Path.Combine(AppContext.BaseDirectory, "RoboClerk.Core.dll");
-
-            var assembly = Assembly.LoadFrom(pathToMainAssembly);
-
-            // Find all types that implement IContentCreator
-            var contentCreatorTypes = assembly.GetTypes()
-                .Where(t => typeof(IContentCreator).IsAssignableFrom(t) &&
-                           !t.IsInterface &&
-                           !t.IsAbstract &&
-                           !t.IsGenericType)
-                .ToList();
-
-            var logger = NLog.LogManager.GetCurrentClassLogger();
-            logger.Debug($"Found {contentCreatorTypes.Count} content creator types to register");
-
-            foreach (var type in contentCreatorTypes)
-            {
-                try
-                {
-                    // Register each content creator as transient
-                    services.AddTransient(type);
-                    logger.Debug($"Registered content creator: {type.Name}");
-                }
-                catch (Exception ex)
-                {
-                    logger.Warn($"Failed to register content creator {type.Name}: {ex.Message}");
-                }
-            }
-        }
+        [TearDown]
+        public void TearDown() => serviceProvider.Dispose();
 
         [UnitTestAttribute(
         Identifier = "9B6BDA21-1C7D-4EE8-8EC6-11838377294A",

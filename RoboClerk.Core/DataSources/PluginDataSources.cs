@@ -2,20 +2,54 @@
 using RoboClerk.Core.Configuration;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace RoboClerk
 {
-    public class PluginDataSources : DataSourcesBase, IDataSources
+    public class PluginDataSources : DataSourcesBase, IDataSources, IDisposable
     {
         private readonly List<IDataSourcePlugin> plugins = new();
-
         private readonly IPluginLoader pluginLoader;
+        private int disposed;
 
         public PluginDataSources(IConfiguration configuration, IPluginLoader pluginLoader, IFileProviderPlugin fileSystem)
             : base(configuration, fileSystem)
         {
             this.pluginLoader = pluginLoader;
-            LoadPlugins();
+            try
+            {
+                LoadPlugins();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            var released = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+            foreach (var plugin in plugins)
+            {
+                if (plugin is IDisposable disposable && released.Add(disposable))
+                {
+                    try
+                    {
+                        disposable.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn(ex, "Failed to dispose data source plugin {PluginType}", plugin.GetType().Name);
+                    }
+                }
+            }
+            plugins.Clear();
         }
 
         internal static IDataSourcePlugin LoadPlugin(string name, IConfiguration configuration,
@@ -41,9 +75,9 @@ namespace RoboClerk
             foreach (var name in configuration.DataSourcePlugins)
             {
                 var plugin = LoadPlugin(name, configuration, pluginLoader, fileSystem);
+                plugins.Add(plugin);
                 plugin.InitializePlugin(configuration);
                 plugin.RefreshItems();
-                plugins.Add(plugin);
             }
             //Since items from multiple plugins may reference each other, we need to update all links now.
             new ItemLinkUpdater(this).UpdateAllItemLinks(plugins);
