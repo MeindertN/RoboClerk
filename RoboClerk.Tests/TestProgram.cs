@@ -388,11 +388,11 @@ namespace RoboClerk.Tests
 
         #endregion
 
-        #region GetConfigOptions Tests
+        #region Configuration override tests
 
         [UnitTestAttribute(
             Identifier = "0128E314-6E86-46D2-B5EA-C889229D294C",
-            Purpose = "GetConfigOptions validation with valid command line options",
+            Purpose = "Parse command-line overrides including an equals sign inside a value",
             PostCondition = "Dictionary with parsed options is returned")]
         [Test]
         public void GetConfigOptions_ValidOptions_DictionaryReturned()
@@ -401,7 +401,7 @@ namespace RoboClerk.Tests
             var commandlineOptions = new List<string> { "Key1=Value1", "Key2=Value2", "Redmine.Risk.fields.severity=Score=Impact" };
 
             // Act
-            var result = Program.GetConfigOptions(commandlineOptions);
+            var result = ConfigurationOverrides.Parse(commandlineOptions);
 
             // Assert
             Assert.That(result, Is.Not.Null, "Result should not be null");
@@ -413,7 +413,7 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
             Identifier = "2ECEE73D-70D7-4796-97BC-18FD467D2B36",
-            Purpose = "GetConfigOptions validation with comma separation",
+            Purpose = "Parse overrides separated by comma tokens",
             PostCondition = "Comma separators are ignored")]
         [Test]
         public void GetConfigOptions_WithCommaSeparators_CommasIgnored()
@@ -422,7 +422,7 @@ namespace RoboClerk.Tests
             var commandlineOptions = new List<string> { "Key1=Value1", ",", "Key2=Value2", ",", "Key3=Value3" };
 
             // Act
-            var result = Program.GetConfigOptions(commandlineOptions);
+            var result = ConfigurationOverrides.Parse(commandlineOptions);
 
             // Assert
             Assert.That(result, Is.Not.Null, "Result should not be null");
@@ -434,8 +434,8 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
             Identifier = "95D1F313-E2B6-40A5-9E6F-0CE9643888E4",
-            Purpose = "GetConfigOptions validation with invalid format",
-            PostCondition = "Exception is thrown for malformed options")]
+            Purpose = "Reject malformed overrides without echoing the argument",
+            PostCondition = "The message identifies the position and expected syntax without the input value")]
         [Test]
         public void GetConfigOptions_InvalidFormat_ExceptionThrown()
         {
@@ -443,13 +443,14 @@ namespace RoboClerk.Tests
             var commandlineOptions = new List<string> { "Key1=Value1", "InvalidOptionWithoutEquals", "Key3=Value3" };
 
             // Act & Assert
-            var ex = Assert.Throws<Exception>(() => Program.GetConfigOptions(commandlineOptions));
-            Assert.That(ex.Message, Does.Contain("Error parsing commandline options"), "Should contain appropriate error message");
+            var ex = Assert.Throws<ArgumentException>(() => ConfigurationOverrides.Parse(commandlineOptions));
+            Assert.That(ex.Message, Does.Contain("position 2").And.Contain("<IDENTIFIER>=<VALUE>"));
+            Assert.That(ex.Message, Does.Not.Contain("InvalidOptionWithoutEquals"));
         }
 
         [UnitTestAttribute(
             Identifier = "D2B69625-C9C9-4C76-8FEF-2877E0E95F28",
-            Purpose = "GetConfigOptions validation with empty input",
+            Purpose = "Parse an empty list of command-line overrides",
             PostCondition = "Empty dictionary is returned")]
         [Test]
         public void GetConfigOptions_EmptyInput_EmptyDictionaryReturned()
@@ -458,7 +459,7 @@ namespace RoboClerk.Tests
             var commandlineOptions = new List<string>();
 
             // Act
-            var result = Program.GetConfigOptions(commandlineOptions);
+            var result = ConfigurationOverrides.Parse(commandlineOptions);
 
             // Assert
             Assert.That(result, Is.Not.Null, "Result should not be null");

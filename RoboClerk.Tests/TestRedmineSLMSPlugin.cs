@@ -1695,7 +1695,8 @@ namespace RoboClerk.Redmine.Tests
 
             var exception = Assert.Throws<InvalidOperationException>(() => plugin.RefreshItems());
 
-            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://redmine.example:3001/redmine/ is not reachable."));
+            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://redmine.example:3001/redmine/ is not reachable. " +
+                "Check that the address is correct and Redmine is running, then try again."));
             Assert.That(exception.InnerException, Is.SameAs(failure));
         }
 
@@ -1714,8 +1715,28 @@ namespace RoboClerk.Redmine.Tests
 
             var exception = Assert.Throws<InvalidOperationException>(() => plugin.RefreshItems());
 
-            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://localhost:3001/ is not reachable."));
+            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://localhost:3001/ is not reachable. " +
+                "Check that the address is correct and Redmine is running, then try again."));
             Assert.That(exception.InnerException, Is.SameAs(failure));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "520b193a-0195-4ce7-954e-b84b182ee6d9",
+            Purpose = "Refresh Redmine when the server closes the HTTP connection prematurely",
+            PostCondition = "The error names the local Redmine address and explains how to retry without exposing credentials or the raw transport error")]
+        [Test]
+        public void TestRefreshItemsReportsPrematureRedmineResponse()
+        {
+            InitializePluginForRequestFailure("http://user:password@localhost:3001/?token=secret");
+            var ended = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+            var failure = new HttpRequestException("An error occurred while sending the request.", ended);
+            redmineClient.Get<RedmineProjects>(Arg.Any<RestRequest>()).Returns(_ => throw failure);
+
+            var exception = Assert.Throws<InvalidOperationException>(() => plugin.RefreshItems());
+
+            Assert.That(exception.InnerException, Is.SameAs(failure));
+            Assert.That(exception.Message, Is.EqualTo("The Redmine server at http://localhost:3001/ closed the connection before completing its response. " +
+                "Check that the address is correct and Redmine is running, then try again."));
         }
 
         [UnitTestAttribute(

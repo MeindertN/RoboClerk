@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using NSubstitute;
 using RoboClerk.Server.Services;
-using RoboClerk.Server.Services.Projects;
+using RoboClerk.Server.Configuration;
 using RoboClerk.Server.Models;
 using RoboClerk.Core;
 using RoboClerk.Core.Configuration;
@@ -13,6 +13,7 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Tomlyn;
 using Tomlyn.Model;
@@ -61,11 +62,9 @@ namespace RoboClerk.Tests.Server
                 .Returns(mockSharePointProvider);
 
             services = new ServiceCollection()
-                .AddSingleton<IConfiguration>(baseConfig)
-                .AddSingleton(mockPluginLoader)
-                .AddSingleton<IFileSystem>(mockFileSystem)
-                .AddSingleton<IProjectServiceProviderFactory, ProjectServiceProviderFactory>()
-                .AddSingleton<IProjectManager, ProjectManager>()
+                .AddRoboClerkServer(new ServerConfiguration(), baseConfig)
+                .Replace(ServiceDescriptor.Singleton(mockPluginLoader))
+                .Replace(ServiceDescriptor.Singleton<IFileSystem>(mockFileSystem))
                 .BuildServiceProvider();
             projectManager = services.GetRequiredService<IProjectManager>();
         }
@@ -560,6 +559,64 @@ namespace RoboClerk.Tests.Server
             Assert.That(sources.Success, Is.True, sources.Error);
             replacement.Received(1).InitializePlugin(Arg.Any<IConfiguration>());
             replacement.Received(2).RefreshItems();
+        }
+
+        [UnitTestAttribute(
+            Identifier = "98aacecd-e104-43c3-8d42-0abfe951dd21",
+            Purpose = "Load a tagged Word template while a required data source is offline and retry after it recovers",
+            PostCondition = "The first load stops after one initialization, reports Redmine without blaming SharePoint and leaves the project available for a fresh load")]
+        [Test]
+        public async Task LoadProjectAsync_DataSourceOffline_StopsAtFirstTagAndAllowsRetry()
+        {
+            const string reason = "The Redmine server at http://localhost:3001/ is not reachable.";
+            var offline = Substitute.For<IDataSourcePlugin, IDisposable>();
+            offline.When(plugin => plugin.RefreshItems()).Do(_ => throw new InvalidOperationException(reason));
+            var recovered = Substitute.For<IDataSourcePlugin>();
+            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), "RedmineSLMSPlugin", Arg.Any<Action<IServiceCollection>>())
+                .Returns(offline, recovered);
+            SetupProjectConfiguration(projectConfigPath, GetValidProjectConfig()
+                .Replace("DataSourcePlugin = []", "DataSourcePlugin = [\"RedmineSLMSPlugin\"]"));
+            var controls = new Table(new TableRow(new TableCell(
+                CreateControl("Config:ConfigurationValue(key=SoftwareName)", "Name", 1),
+                CreateControl("Config:ConfigurationValue(key=SoftwareVersion)", "Version", 2))));
+            mockSharePointProvider.ReadAllBytes(Arg.Any<string>()).Returns(CreateValidDocx(controls));
+            var request = CreateLoadRequest() with { ProjectIdentifier = "redmine-offline" };
+
+            var failed = await projectManager.LoadProjectAsync(request);
+
+            Assert.That(failed.Success, Is.False);
+            Assert.That(failed.Error, Does.Contain(reason).And.Not.Contain("SharePoint"));
+            Assert.That(projectManager.ValidateProjectForWordAddInAsync(request.ProjectIdentifier, request), Is.False);
+            offline.Received(1).RefreshItems();
+            ((IDisposable)offline).Received(1).Dispose();
+            recovered.DidNotReceive().InitializePlugin(Arg.Any<IConfiguration>());
+
+            var retry = await projectManager.LoadProjectAsync(request);
+            Assert.That(retry.Success, Is.True, retry.Error);
+            recovered.Received(1).RefreshItems();
+        }
+
+        [UnitTestAttribute(
+            Identifier = "da7b2f4f-cafd-46d9-aa80-9284e4280974",
+            Purpose = "Refresh tagged documents after switching to a data source that cannot initialize",
+            PostCondition = "Refresh reports the data source failure and keeps the working project configuration")]
+        [Test]
+        public async Task RefreshProjectDocumentsAsync_DataSourceOffline_KeepsWorkingProject()
+        {
+            await LoadTestProject(control: CreateControl(CreateTagRequest().RoboClerkTag, "Draft"));
+            var offline = Substitute.For<IDataSourcePlugin>();
+            offline.When(plugin => plugin.InitializePlugin(Arg.Any<IConfiguration>()))
+                .Do(_ => throw new InvalidOperationException("Source offline"));
+            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), "Offline", Arg.Any<Action<IServiceCollection>>())
+                .Returns(offline);
+            SetupProjectConfiguration(projectConfigPath, GetValidProjectConfig()
+                .Replace("DataSourcePlugin = []", "DataSourcePlugin = [\"Offline\"]").Replace("Acme Inc.", "New Company"));
+
+            var result = await projectManager.RefreshProjectDocumentsAsync(projectId, processTags: true);
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.Error, Does.Contain("Source offline"));
+            Assert.That((await projectManager.GetConfigurationValuesAsync(projectId))["CompanyName"], Is.EqualTo("Acme Inc."));
         }
 
         [UnitTestAttribute(

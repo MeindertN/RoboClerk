@@ -32,19 +32,25 @@ This file contains all server-specific settings organized into logical sections:
 
 ## Command Line Usage
 
-You can specify a custom server configuration file using the command line:
+Use `-s` or `--serverConfigurationFile` for the server TOML file and `-c` or `--configurationFile` for the core TOML file.
 
 ```bash
-RoboClerk.Server.exe --serverConfigurationFile "path/to/custom-server.toml"
+RoboClerk.Server.exe -s "path/to/custom-server.toml" -c "path/to/RoboClerk.toml"
 ```
+
+Use `--help` to list the options or `--version` to print the server version. Both commands exit successfully without starting the server.
 
 ## Configuration Override
 
-You can also override specific configuration values via command line using dot notation:
+Pass one or more space-separated `KEY=VALUE` arguments after `-o` or `--options`. Quote each argument that contains spaces or shell metacharacters.
 
 ```bash
 RoboClerk.Server.exe --options "Server.HttpPort=8080" "CORS.AllowedOrigins=https://example.com"
 ```
+
+The server and CLI split each override at the first `=`. For example, `"Mapping=Score=Impact"` assigns `Score=Impact` to `Mapping`. Empty values are allowed. When a key appears more than once, the last value wins. Use one `-o` switch for the entire list.
+
+For SharePoint credentials, prefer the `SP_CLIENT_SECRET` environment variable to keep the secret out of command history. A nonempty `SPClientSecret` override takes precedence for both the Word endpoint and the file provider. The provider inherits the resolved server IDs unless you explicitly pass `SPClientId` or `SPTenantId`.
 
 ## Quick Start Examples
 
@@ -217,19 +223,16 @@ RoboClerk.Server.exe --serverConfigurationFile "C:\MyConfigs\custom-server.toml"
 
 ## Loading Order
 
-1. Default configuration values are loaded from the ServerConfiguration class
-2. Values from `RoboClerk.Server.toml` (in the server directory) override defaults
-3. Command line options override file configuration
-4. The final configuration is validated for consistency
+1. The server validates the command line before reading either configuration file.
+2. Settings from the server TOML file override the built-in defaults.
+3. Supported command-line overrides replace file settings.
+4. Environment overrides such as `ROBOCLERK_HTTP_PORT` and `ROBOCLERK_HOST_ADDRESS` apply last. The SharePoint secret follows the rule above.
 
 ## Error Handling
 
-If the configuration file is not found or contains errors:
-- A warning is logged
-- Default values are used
-- The server continues to start normally
+Unknown switches, missing arguments and malformed overrides stop startup with exit code 1. The diagnostic goes to standard error and omits override values. For a malformed override, the position counts arguments after `-o` starting at 1.
 
-This ensures the server can always start, even with configuration issues.
+If the optional server TOML file is missing or malformed, the server logs the problem and applies command-line and environment overrides to its defaults. A missing or invalid core TOML file stops startup.
 
 ## Integration with RoboClerk Core
 

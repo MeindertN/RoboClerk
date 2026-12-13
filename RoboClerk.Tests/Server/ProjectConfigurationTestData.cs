@@ -6,17 +6,19 @@ namespace RoboClerk.Tests.Server
 {
     internal static class ProjectConfigurationTestData
     {
+        internal const string BaseConfigurationToml = """
+            PluginDirs = ["plugins"]
+            PluginConfigurationDir = "plugins"
+            ClearOutputDir = "False"
+            LogLevel = "INFO"
+            OutputFormat = "DOCX"
+            FileProviderPlugin = "SharePointFileProviderPlugin"
+            """;
+
         internal static IConfiguration CreateBaseConfiguration(MockFileSystem mockFileSystem)
         {
             var configPath = TestingHelpers.ConvertFilePath(@"C:\RoboClerk.toml");
-            mockFileSystem.AddFile(configPath, new MockFileData("""
-                PluginDirs = ["plugins"]
-                PluginConfigurationDir = "plugins"
-                ClearOutputDir = "False"
-                LogLevel = "INFO"
-                OutputFormat = "DOCX"
-                FileProviderPlugin = "SharePointFileProviderPlugin"
-                """));
+            mockFileSystem.AddFile(configPath, new MockFileData(BaseConfigurationToml));
             return RoboClerk.Configuration.Configuration.CreateBuilder()
                 .WithRoboClerkConfig(new LocalFileSystemPlugin(mockFileSystem), configPath)
                 .Build();

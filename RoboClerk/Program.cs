@@ -6,7 +6,6 @@ using RoboClerk.Core.Configuration;
 using RoboClerk.Core.FileProviders;
 using RoboClerk.ContentCreators;
 using System;
-using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.Linq;
 using System.Reflection;
@@ -19,25 +18,6 @@ namespace RoboClerk
 {
     class Program
     {
-        internal static Dictionary<string, string> GetConfigOptions(IEnumerable<string> commandlineOptions)
-        {
-            var options = new Dictionary<string, string>();
-            foreach (var option in commandlineOptions)
-            {
-                if (option == ",")
-                {
-                    continue;
-                }
-                var parts = option.Split('=', 2);
-                if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]))
-                {
-                    throw new Exception("Error parsing commandline options. Expected <IDENTIFIER>=<VALUE>.");
-                }
-                options[parts[0]] = parts[1];
-            }
-            return options;
-        }
-
         internal static void CleanOutputDirectory(IFileProviderPlugin fileSystem, string outputDir, ILogger logger)
         {
             logger.Info("Cleaning output directory.");
@@ -164,7 +144,7 @@ namespace RoboClerk
                 string configFile = options.ConfigurationFile ?? fileSystem.Path.Combine(configDir, "RoboClerk.toml");
                 string projectFile = options.ProjectConfigurationFile ?? fileSystem.Path.Combine(configDir, "projectConfig.toml");
                 var builder = Configuration.Configuration.CreateBuilder()
-                    .WithRoboClerkConfig(local, configFile, GetConfigOptions(options.ConfigurationOptions));
+                    .WithRoboClerkConfig(local, configFile, ConfigurationOverrides.Parse(options.ConfigurationOptions));
                 var general = builder.Build();
                 logging.ConfigureLogging(general.LogLevel);
                 logger.Warn($"RoboClerk Version: {Assembly.GetExecutingAssembly().GetName().Version}");

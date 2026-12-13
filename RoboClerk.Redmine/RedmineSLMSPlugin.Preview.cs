@@ -67,7 +67,7 @@ namespace RoboClerk.Redmine
                 string status = ex.StatusCode.HasValue ? $" (HTTP {(int)ex.StatusCode.Value})" : string.Empty;
                 preview.Diagnostics.Add(new(PreviewStatus.Error, $"Request for Redmine issue {id} failed{status}. Check the connection and issue permissions."));
             }
-            catch (InvalidOperationException ex) when (ex.InnerException is HttpRequestException or TimeoutException)
+            catch (InvalidOperationException ex) when (ex.InnerException is HttpRequestException or HttpIOException or TimeoutException)
             {
                 preview.Diagnostics.Add(new(PreviewStatus.Error, ex.Message));
             }

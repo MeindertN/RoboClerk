@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
 using NUnit.Framework;
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core.DocxSupport;
+using RoboClerk.Server.Configuration;
 using RoboClerk.Server.Models;
 using RoboClerk.Server.Services;
 using RoboClerk.Server.Services.Documents;
@@ -56,9 +58,8 @@ namespace RoboClerk.Tests.Server
                 });
 
             host = new ServiceCollection()
-                .AddSingleton(configuration)
-                .AddSingleton(factory)
-                .AddSingleton<IProjectManager, ProjectManager>()
+                .AddRoboClerkServer(new ServerConfiguration(), configuration)
+                .Replace(ServiceDescriptor.Singleton(factory))
                 .BuildServiceProvider();
             manager = host.GetRequiredService<IProjectManager>();
         }

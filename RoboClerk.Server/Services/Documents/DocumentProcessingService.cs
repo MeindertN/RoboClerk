@@ -31,14 +31,14 @@ namespace RoboClerk.Server.Services.Documents
 
         public void LoadForRefresh(bool processTags)
         {
-            // Refresh is best effort. A subsequent Word request can retry an unavailable template.
+            // An unavailable template can be retried individually. A failed data source affects the entire project.
             foreach (var document in TemplateService.GetDocxDocuments(configuration))
             {
                 try
                 {
                     LoadAndCache(document, processTags);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not DataSourceInitializationException)
                 {
                     logger.Warn(ex, "Could not refresh document {DocumentId}", document.RoboClerkID);
                 }

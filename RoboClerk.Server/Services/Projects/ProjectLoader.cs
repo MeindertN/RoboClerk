@@ -21,6 +21,10 @@ namespace RoboClerk.Server.Services.Projects
                 using var lease = await sessions.AcquireAsync(projectId, forLoad: true);
                 return Load(lease, request, configPath);
             }
+            catch (DataSourceInitializationException ex)
+            {
+                return new ProjectLoadResult { Error = ex.Message };
+            }
             catch (Exception ex)
             {
                 logger.Error(ex, "Failed to load SharePoint project {Path}", request.ProjectPath);

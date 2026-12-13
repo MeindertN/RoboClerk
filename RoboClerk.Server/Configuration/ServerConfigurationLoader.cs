@@ -25,18 +25,25 @@ namespace RoboClerk.Server.Configuration
         /// <returns>Loaded server configuration</returns>
         public ServerConfiguration LoadConfiguration(string configFilePath, Dictionary<string, string>? commandLineOptions = null)
         {
+            var config = LoadServerFile(configFilePath);
+            ApplyOverrides(config, commandLineOptions);
+            return config;
+        }
+
+        private ServerConfiguration LoadServerFile(string configFilePath)
+        {
             var config = new ServerConfiguration();
 
             try
             {
                 if (!fileSystem.File.Exists(configFilePath))
                 {
-                    logger.Warn($"Server configuration file not found at {configFilePath}. Using default settings.");
-                    return ApplyCommandLineOverrides(config, commandLineOptions);
+                    logger.Warn("Server configuration file not found at {Path}. Using default settings.", configFilePath);
+                    return config;
                 }
 
-                logger.Info($"Loading server configuration from: {configFilePath}");
-                
+                logger.Info("Loading server configuration from: {Path}", configFilePath);
+
                 var tomlContent = fileSystem.File.ReadAllText(configFilePath);
                 var tomlModel = TomlSerializer.Deserialize<TomlTable>(tomlContent)!;
 
@@ -58,10 +65,11 @@ namespace RoboClerk.Server.Configuration
             }
             catch (Exception ex)
             {
-                logger.Error(ex, $"Error loading server configuration from {configFilePath}. Using default settings.");
+                logger.Error(ex, "Error loading server configuration from {Path}. Using default settings.", configFilePath);
+                return new ServerConfiguration();
             }
 
-            return ApplyCommandLineOverrides(config, commandLineOptions);
+            return config;
         }
 
         private void ParseServerSection(TomlTable tomlModel, ServerSettings settings)
@@ -218,60 +226,30 @@ namespace RoboClerk.Server.Configuration
             return defaultValue;
         }
 
-        private ServerConfiguration ApplyCommandLineOverrides(ServerConfiguration config, Dictionary<string, string>? commandLineOptions)
+        private void ApplyOverrides(ServerConfiguration config, Dictionary<string, string>? commandLineOptions)
         {
-            if (commandLineOptions == null || !commandLineOptions.Any())
+            if (commandLineOptions is { Count: > 0 })
             {
-                // Even without command line options, apply environment variable overrides
-                return ApplyEnvironmentVariableOverrides(config);
-            }
-
-            logger.Info($"Applying {commandLineOptions.Count} command line configuration overrides");
-
-            foreach (var option in commandLineOptions)
-            {
-                try
+                logger.Info("Applying {Count} command line configuration overrides", commandLineOptions.Count);
+                foreach (var option in commandLineOptions)
                 {
-                    ApplyCommandLineOverride(config, option.Key, option.Value);
-                }
-                catch (Exception ex)
-                {
-                    logger.Warn(ex, $"Failed to apply command line override for '{option.Key}' = '{option.Value}'");
+                    try
+                    {
+                        ApplyCommandLineOverride(config, option.Key, option.Value);
+                    }
+                    catch (Exception)
+                    {
+                        logger.Warn("Failed to apply command line override for '{Key}'", option.Key);
+                    }
                 }
             }
 
-            // Apply environment variable overrides after command line.
-            return ApplyEnvironmentVariableOverrides(config);
+            SharePointSettingsResolver.ApplyServerOverrides(config.SharePoint, commandLineOptions);
+            ApplyEnvironmentVariableOverrides(config);
         }
 
-        /// <summary>
-        /// Apply environment variable overrides for sensitive settings.
-        /// A nonempty SharePoint client secret from the command line takes precedence.
-        /// </summary>
-        private ServerConfiguration ApplyEnvironmentVariableOverrides(ServerConfiguration config)
+        private void ApplyEnvironmentVariableOverrides(ServerConfiguration config)
         {
-            // SharePoint credentials - these should typically be set via environment variables in production
-            var spClientId = Environment.GetEnvironmentVariable("SP_CLIENT_ID");
-            if (!string.IsNullOrEmpty(spClientId))
-            {
-                config.SharePoint.ClientId = spClientId;
-                logger.Info("SharePoint ClientId loaded from environment variable SP_CLIENT_ID");
-            }
-
-            var spTenantId = Environment.GetEnvironmentVariable("SP_TENANT_ID");
-            if (!string.IsNullOrEmpty(spTenantId))
-            {
-                config.SharePoint.TenantId = spTenantId;
-                logger.Info("SharePoint TenantId loaded from environment variable SP_TENANT_ID");
-            }
-
-            var spClientSecret = Environment.GetEnvironmentVariable("SP_CLIENT_SECRET");
-            if (string.IsNullOrEmpty(config.SharePoint.ClientSecret) && !string.IsNullOrEmpty(spClientSecret))
-            {
-                config.SharePoint.ClientSecret = spClientSecret;
-                logger.Info("SharePoint ClientSecret loaded from environment variable SP_CLIENT_SECRET");
-            }
-
             // Git credentials from environment variables
             var gitHubToken = Environment.GetEnvironmentVariable("GIT_GITHUB_TOKEN");
             if (!string.IsNullOrEmpty(gitHubToken))
@@ -336,20 +314,12 @@ namespace RoboClerk.Server.Configuration
             if (!string.IsNullOrEmpty(corsOrigins))
             {
                 config.CORS.AllowedOrigins = corsOrigins;
-                logger.Info($"CORS origins set from environment variable");
+                logger.Info("CORS origins set from environment variable");
             }
-
-            return config;
         }
 
         private void ApplyCommandLineOverride(ServerConfiguration config, string key, string value)
         {
-            if (key == "SPClientSecret")
-            {
-                config.SharePoint.ClientSecret = value;
-                return;
-            }
-
             // Support dot notation for nested properties (e.g., "Server.HttpPort")
             var parts = key.Split('.');
             if (parts.Length != 2) return;

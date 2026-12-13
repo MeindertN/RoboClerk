@@ -14,7 +14,7 @@ namespace RoboClerk.Tests.Server
     {
         private IFileSystem mockFileSystem;
         private ServerConfigurationLoader loader;
-        private readonly Dictionary<string, string> previousEnvironment = new();
+        private ServerTestEnvironment environment;
 
         [SetUp]
         public void Setup()
@@ -22,26 +22,11 @@ namespace RoboClerk.Tests.Server
             mockFileSystem = new MockFileSystem();
             loader = new ServerConfigurationLoader(mockFileSystem);
 
-            // The loader applies environment overrides even when the configuration file is missing.
-            string[] overrides =
-            [
-                "ROBOCLERK_HTTP_PORT", "ROBOCLERK_HOST_ADDRESS", "ROBOCLERK_LOG_LEVEL",
-                "ROBOCLERK_CORS_ORIGINS", "SP_CLIENT_ID", "SP_TENANT_ID", "SP_CLIENT_SECRET"
-            ];
-            foreach (var key in overrides)
-            {
-                previousEnvironment[key] = Environment.GetEnvironmentVariable(key);
-                Environment.SetEnvironmentVariable(key, null);
-            }
+            environment = new ServerTestEnvironment();
         }
 
         [TearDown]
-        public void RestoreEnvironment()
-        {
-            foreach (var (key, value) in previousEnvironment)
-                Environment.SetEnvironmentVariable(key, value);
-            previousEnvironment.Clear();
-        }
+        public void RestoreEnvironment() => environment.Dispose();
 
         [UnitTestAttribute(
             Identifier = "73A4BFFB-B180-4B8B-B16E-58D14ACE4770",

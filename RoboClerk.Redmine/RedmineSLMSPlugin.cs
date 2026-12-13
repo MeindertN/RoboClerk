@@ -576,14 +576,23 @@ namespace RoboClerk.Redmine
             {
                 return client.Get<T>(request);
             }
-            catch (Exception ex) when (ex is TimeoutException ||
-                ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError })
+            catch (Exception ex) when (ex is TimeoutException or
+                HttpRequestException { StatusCode: null, HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError }
+                || ResponseEndedEarly(ex))
             {
                 var address = new Uri(apiEndpoint).GetComponents(
                     UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
-                throw new InvalidOperationException($"The Redmine server at {address} is not reachable.", ex);
+                var problem = ResponseEndedEarly(ex) ? "closed the connection before completing its response" : "is not reachable";
+                throw new InvalidOperationException($"The Redmine server at {address} {problem}. " +
+                    "Check that the address is correct and Redmine is running, then try again.", ex);
             }
         }
+
+        // HttpClient can wrap a premature EOF in a generic request error while a server is starting up.
+        private static bool ResponseEndedEarly(Exception ex) => ex is
+            HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded } or
+            HttpRequestException { StatusCode: null, HttpRequestError: HttpRequestError.ResponseEnded } or
+            HttpRequestException { StatusCode: null, InnerException: HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded } };
 
         private IEnumerable<T> GetPages<T>(RestRequest request) where T : RedminePage, new()
         {

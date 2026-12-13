@@ -2,6 +2,10 @@ using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
 
 namespace RoboClerk.Server.Services
 {
+    // A failed project dependency must escape the renderer's per-tag InvalidOperationException fallback.
+    internal sealed class DataSourceInitializationException(Exception cause)
+        : Exception($"Could not load project data. {cause.Message}", cause);
+
     public class DataSourcesFactory : IDataSourcesFactory
     {
         private readonly IPluginLoader pluginLoader;
@@ -32,7 +36,7 @@ namespace RoboClerk.Server.Services
             catch (Exception ex)
             {
                 logger.Error(ex, "Failed to create data sources");
-                throw;
+                throw new DataSourceInitializationException(ex);
             }
         }
     }
