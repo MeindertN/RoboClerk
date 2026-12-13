@@ -296,7 +296,7 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
         [UnitTestAttribute(
             Purpose = "TestDescriptionFilePlugin processes Given-When-Then format for system tests",
             Identifier = "C9D0E1F2-A3B4-4567-C890-D1E2F3A4B567",
-            PostCondition = "Given-When-Then format is parsed into test steps")]
+            PostCondition = "The Given and When actions are numbered in order and the Then outcome belongs to the When action")]
         [Test]
         public void TestDescriptionFilePlugin_GivenWhenThenFormat()
         {
@@ -304,14 +304,14 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
             plugin.InitializePlugin(configuration);
             plugin.RefreshItems();
 
-            var systemTests = plugin.GetSoftwareSystemTests().ToArray();
-            var gwtTest = systemTests.FirstOrDefault(st => st.ItemID == "SYS-DESC-001");
-            
-            Assert.That(gwtTest, Is.Not.Null);
-            Assert.That(gwtTest.TestCaseSteps.Count(), Is.GreaterThan(0));
-            
-            // The test case description should be the name when Given-When-Then is detected
+            var gwtTest = plugin.GetSoftwareSystemTests().Single(st => st.ItemID == "SYS-DESC-001");
             Assert.That(gwtTest.TestCaseDescription, Is.EqualTo("User Authentication System Test"));
+            Assert.That(gwtTest.TestCaseSteps.Select(step => (step.Step, step.Action, step.ExpectedResult)),
+                Is.EqualTo(new[]
+                {
+                    ("1", "GIVEN: A user with valid credentials", ""),
+                    ("2", "WHEN: The user attempts to log into the system", "THEN: The user is successfully authenticated and redirected to the dashboard")
+                }));
         }
 
         [UnitTestAttribute(
@@ -527,7 +527,7 @@ FileLocations = [""{TestingHelpers.ConvertFilePath(@"c:/temp/system_descriptions
         [UnitTestAttribute(
             Purpose = "TestDescriptionFilePlugin handles complex Given-When-Then scenarios",
             Identifier = "F8A9B0C1-D2E3-4456-F789-A0B1C2D3E456",
-            PostCondition = "Complex Given-When-Then structures are correctly parsed into test steps")]
+            PostCondition = "AND clauses before Then add actions and the final AND clause adds a separate expected outcome")]
         [Test]
         public void TestDescriptionFilePlugin_ComplexGivenWhenThen()
         {
@@ -544,7 +544,7 @@ WHEN: The user enters the username
 AND: The user enters the password
 AND: The user clicks the login button
 THEN: The user should be redirected to the dashboard
-AND: The user should see a welcome message",
+AND: The user should see a welcome message".ReplaceLineEndings("\n"),
                     Trace = new List<string> { "REQ-001" }
                 }
             }, new JsonSerializerOptions { WriteIndented = true });
@@ -564,8 +564,17 @@ AND: The user should see a welcome message",
             Assert.That(systemTests.Length, Is.EqualTo(1));
             
             var complexTest = systemTests[0];
-            Assert.That(complexTest.TestCaseSteps.Count(), Is.EqualTo(6));
             Assert.That(complexTest.TestCaseDescription, Is.EqualTo("Complex Given-When-Then Test"));
+            Assert.That(complexTest.TestCaseSteps.Select(step => (step.Step, step.Action, step.ExpectedResult)),
+                Is.EqualTo(new[]
+                {
+                    ("1", "GIVEN: The user is on the login page", ""),
+                    ("2", "AND: The user has valid credentials", ""),
+                    ("3", "WHEN: The user enters the username", ""),
+                    ("4", "AND: The user enters the password", ""),
+                    ("5", "AND: The user clicks the login button", "THEN: The user should be redirected to the dashboard"),
+                    ("6", "", "AND: The user should see a welcome message")
+                }));
         }
 
         [UnitTestAttribute(

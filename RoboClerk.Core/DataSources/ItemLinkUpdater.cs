@@ -12,13 +12,17 @@ namespace RoboClerk
     {
         private readonly IDataSources dataSources;
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
-        private List<string> eliminatedItemIDs = new List<string>();
+        private readonly List<string> eliminatedItemIDs = new();
 
         public ItemLinkUpdater(IDataSources dataSources)
         {
             this.dataSources = dataSources ?? throw new ArgumentNullException(nameof(dataSources));
         }
 
+        /// <summary>
+        /// IDs eliminated by the latest call to UpdateAllItemLinks, including all rescans.
+        /// Items already eliminated by the plugins before the call are excluded.
+        /// </summary>
         public IReadOnlyList<string> EliminatedItemIDs => eliminatedItemIDs.AsReadOnly();
 
         /// <summary>
@@ -32,6 +36,7 @@ namespace RoboClerk
             if (plugins == null)
                 throw new ArgumentNullException(nameof(plugins));
 
+            eliminatedItemIDs.Clear();
             bool rescan = true;
             while (rescan)
             {
@@ -56,6 +61,7 @@ namespace RoboClerk
                             {
                                 logger.Info($"ItemLinkUpdater: Item with ID '{sourceItem.ItemID}' has no remaining links and is being eliminated.");
                                 plugin.EliminateItem(sourceItem.ItemID, "All items this item linked to were eliminated.", EliminationReason.LinkedItemMissing);
+                                eliminatedItemIDs.Add(sourceItem.ItemID);
                                 rescan = true;
                             }
                         }
@@ -120,6 +126,8 @@ namespace RoboClerk
             allEliminatedItems.AddRange(plugin.GetEliminatedAnomalies().Cast<EliminatedLinkedItem>());
             allEliminatedItems.AddRange(plugin.GetEliminatedRisks().Cast<EliminatedLinkedItem>());
             allEliminatedItems.AddRange(plugin.GetEliminatedSOUP().Cast<EliminatedLinkedItem>());
+            allEliminatedItems.AddRange(plugin.GetEliminatedUnitTests());
+            allEliminatedItems.AddRange(plugin.GetEliminatedTestResults());
         }
 
         /// <summary>

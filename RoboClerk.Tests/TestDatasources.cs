@@ -1,20 +1,20 @@
-﻿using NUnit.Framework;
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
+using System.Text.Json;
+
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using NSubstitute.Extensions;
+using NUnit.Framework;
+using NUnit.Framework.Legacy;
+using Tomlyn.Model;
+
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core.FileProviders;
-using System.Collections.Generic;
-using NSubstitute.Extensions;
-using Tomlyn.Model;
-using System.IO.Abstractions;
-using System;
-using System.IO.Abstractions.TestingHelpers;
-using System.IO;
-using System.Text.Json;
-using NUnit.Framework.Internal;
-using System.Text;
-using System.Linq;
-using NUnit.Framework.Legacy;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace RoboClerk.Tests
 {
@@ -85,15 +85,15 @@ namespace RoboClerk.Tests
         [Test]
         public void Plugin_Search_Functionality_Works_Correctly_VERIFIES_DataSources_Traverses_All_Plugins_And_All_Directories()
         {
-            var ds = new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProvider);
-            Assert.DoesNotThrow(() => mockPluginLoader.Received().LoadByName<IDataSourcePlugin>( 
-                Arg.Is<string>(TestingHelpers.ConvertFilePath("c:\\temp\\does_not_exist")),
-                Arg.Is<string>("testPlugin2"),
-                Arg.Any<Action<IServiceCollection>>()));
-            Assert.DoesNotThrow(() => mockPluginLoader.Received().LoadByName<IDataSourcePlugin>(
-                Arg.Is<string>(TestingHelpers.ConvertFilePath("c:\\temp\\")),
-                Arg.Is<string>("testPlugin2"),
-                Arg.Any<Action<IServiceCollection>>()));
+            var searches = mockConfiguration.DataSourcePlugins
+                .SelectMany(name => mockConfiguration.PluginDirs.Select(directory => (directory, name))).ToArray();
+
+            using var ds = new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProvider);
+
+            foreach (var (directory, name) in searches)
+            {
+                mockPluginLoader.Received(1).LoadByName<IDataSourcePlugin>(directory, name, Arg.Any<Action<IServiceCollection>>());
+            }
         }
 
         private List<RequirementItem> SYSs = null;
@@ -506,11 +506,11 @@ namespace RoboClerk.Tests
         [Test]
         public void Configuration_Data_Contains_ConfigValues_VERIFIES_Exception_Thrown_When_ConfigValues_Missing()
         {
-            TomlTable table = new TomlTable();
-            table["Incorrect"] = new TomlTable();
-            ((TomlTable)table["Incorrect"])["testKey"] = "TestValue";
-            ConfigurationValues vals = new ConfigurationValues();
-            Assert.Throws<Exception>(() => vals.FromToml(table), "Required configuration element \"ConfigValues\" is missing from project configuration file. Cannot continue.");
+            var table = new TomlTable { ["Incorrect"] = new TomlTable { ["testKey"] = "TestValue" } };
+            var vals = new ConfigurationValues();
+
+            var error = Assert.Throws<Exception>(() => vals.FromToml(table));
+            Assert.That(error.Message, Does.Contain("Required configuration element \"ConfigValues\" is missing"));
         }
 
         [Test]
@@ -541,35 +541,35 @@ namespace RoboClerk.Tests
             Assert.That(reader.ReadToEnd(), Is.EqualTo("This is a \nmultiline text file."));
         }
 
-        private bool CompareObjects<T>(List<T> obj1, List<T> obj2)
+        private void AssertCheckpointItems(CheckpointDataStorage restored)
         {
-            var properties = typeof(T).GetProperties();
-            if(obj1.Count != obj2.Count)
+            Assert.That(restored, Is.Not.Null);
+
+            using (Assert.EnterMultipleScope())
             {
-                return false;
+                Assert.That(restored.SystemRequirements, Is.EqualTo(SYSs).UsingPropertiesComparer());
+                Assert.That(restored.SoftwareRequirements, Is.EqualTo(SWRs).UsingPropertiesComparer());
+                Assert.That(restored.DocumentationRequirements, Is.EqualTo(DOCs).UsingPropertiesComparer());
+                Assert.That(restored.DocContents, Is.EqualTo(DOCCTs).UsingPropertiesComparer());
+                Assert.That(restored.Risks, Is.EqualTo(RISKs).UsingPropertiesComparer());
+                Assert.That(restored.Anomalies, Is.EqualTo(ANOMALYs).UsingPropertiesComparer());
+                Assert.That(restored.SOUPs, Is.EqualTo(SOUPs).UsingPropertiesComparer());
+                Assert.That(restored.SoftwareSystemTests, Is.EqualTo(TCs).UsingPropertiesComparer());
+                Assert.That(restored.UnitTests, Is.EqualTo(SLMSUTs.Concat(SRCUTs)).UsingPropertiesComparer());
+
+                Assert.That(restored.EliminatedSystemRequirements,
+                    Is.EqualTo(eliminatedSystemRequirements).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedSoftwareRequirements,
+                    Is.EqualTo(eliminatedSoftwareRequirements).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedDocumentationRequirements,
+                    Is.EqualTo(eliminatedDocumentationRequirements).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedSoftwareSystemTests,
+                    Is.EqualTo(eliminatedSoftwareSystemTests).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedRisks, Is.EqualTo(eliminatedRisks).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedAnomalies, Is.EqualTo(eliminatedAnomalies).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedSOUPs, Is.EqualTo(eliminatedSOUP).UsingPropertiesComparer());
+                Assert.That(restored.EliminatedDocContents, Is.EqualTo(eliminatedDocContents).UsingPropertiesComparer());
             }
-            for (int i = 0; i < obj1.Count; i++)
-            {
-                foreach (var prop in properties)
-                {
-                    if (prop.GetValue(obj1[i]) as IEnumerable<dynamic> == null) 
-                    {
-                        if (prop.GetValue(obj1[i]) != null && prop.GetValue(obj2[i]) != null) //skip items that are null
-                            if (!prop.GetValue(obj1[i]).Equals(prop.GetValue(obj2[i])))
-                            {
-                                return false;
-                            }
-                    }
-                    else
-                    {
-                        if((prop.GetValue(obj1[i]) as IEnumerable<dynamic>).Count() != (prop.GetValue(obj2[i]) as IEnumerable<dynamic>).Count())
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return true;
         }
 
         [Test]
@@ -577,21 +577,21 @@ namespace RoboClerk.Tests
         {
             SetupSLMSPlugin();
             SetupSrcCodePlugin();
-            var ds = new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProvider);
-            string jsonString = ds.ToJSON();
-            byte[] byteArray = Encoding.ASCII.GetBytes(jsonString);
-            MemoryStream stream = new MemoryStream(byteArray);
-            var dataStorage = JsonSerializer.Deserialize<CheckpointDataStorage>(stream);
 
-            Assert.That(CompareObjects(dataStorage.SystemRequirements, ds.GetAllSystemRequirements()));
-            Assert.That(CompareObjects(dataStorage.SoftwareRequirements, ds.GetAllSoftwareRequirements()));
-            Assert.That(CompareObjects(dataStorage.DocumentationRequirements, ds.GetAllDocumentationRequirements()));
-            Assert.That(CompareObjects(dataStorage.DocContents, ds.GetAllDocContents()));
-            Assert.That(CompareObjects(dataStorage.Risks, ds.GetAllRisks()));
-            Assert.That(CompareObjects(dataStorage.Anomalies, ds.GetAllAnomalies()));
-            Assert.That(CompareObjects(dataStorage.SOUPs, ds.GetAllSOUP()));
-            Assert.That(CompareObjects(dataStorage.SoftwareSystemTests, ds.GetAllSoftwareSystemTests()));
-            Assert.That(CompareObjects(dataStorage.UnitTests, ds.GetAllUnitTests()));
+            SYSs[0].Link = new Uri("https://example.org/requirements/SYS_id1");
+            SYSs[0].AddLinkedItem(new ItemLink(SWRs[0].ItemID, ItemLinkType.Child));
+            TCs[0].AddTestCaseStep(new TestStep("1", "Select café", "Selection is saved"));
+            TCs[0].AddTestCaseStep(new TestStep("2", "Reload", "Selection persists"));
+
+            using var ds = new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProvider);
+
+            var json = ds.ToJSON();
+            var restored = JsonSerializer.Deserialize<CheckpointDataStorage>(json);
+
+            AssertCheckpointItems(restored);
+            Assert.That(restored.SystemRequirements[1].Link, Is.Null);
+            Assert.That(restored.SoftwareRequirements[0].LinkedItems.Select(link => (link.TargetID, link.LinkType)),
+                Is.EqualTo(new[] { ("SYS_id1", ItemLinkType.Parent) }));
         }
 
         [Test]
@@ -762,7 +762,7 @@ namespace RoboClerk.Tests
             Purpose = "Plugin loading validation when all requested plugins are found",
             PostCondition = "No exception is thrown when all plugins are successfully loaded")]
         [Test]
-        public void PluginLoading_AllPluginsFound_VERIFIES_NoExceptionThrown()
+        public void PluginLoading_AllPluginsFound_NoExceptionThrown()
         {
             // Setup: Configure mock to return all requested plugins
             mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Is("testPlugin1"), Arg.Any<Action<IServiceCollection>>()).Returns(mockSLMSPlugin);
@@ -775,11 +775,11 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "B2C3D4E5-F6G7-8901-BCDE-F23456789012",
+            Identifier = "DB98F42B-C628-4B9F-9C83-5474A33AD68E",
             Purpose = "Plugin loading validation when a required plugin is missing",
             PostCondition = "Exception is thrown when a required plugin cannot be found")]
         [Test]
-        public void PluginLoading_MissingRequiredPlugin_VERIFIES_ExceptionThrown()
+        public void PluginLoading_MissingRequiredPlugin_ExceptionThrown()
         {
             // Setup: Configure mock to return null for one plugin
             mockConfiguration.DataSourcePlugins.ReturnsForAnyArgs(new List<string> { "testPlugin2", "testDepPlugin", "testPlugin1", "testSrcPlugin" });
@@ -794,29 +794,32 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "C3D4E5F6-G7H8-9012-CDEF-345678901234",
+            Identifier = "6D3DE740-2014-42C3-B2DC-55495B8C25DA",
             Purpose = "Plugin loading validation when multiple required plugins are missing",
-            PostCondition = "Exception is thrown when multiple required plugins cannot be found")]
+            PostCondition = "Discovery reports the first missing plugin in configuration order and stops there")]
         [Test]
-        public void PluginLoading_MultipleMissingPlugins_VERIFIES_ExceptionThrownForFirstMissingPlugin()
+        public void PluginLoading_MultipleMissingPlugins_ExceptionThrownForFirstMissingPlugin()
         {
-            // Setup: Configure mock to return null for multiple plugins
-            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Is("testPlugin1"), Arg.Any<Action<IServiceCollection>>()).Returns((IDataSourcePlugin)null);
-            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Is("testPlugin2"), Arg.Any<Action<IServiceCollection>>()).Returns((IDataSourcePlugin)null);
-            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Is("testDepPlugin"), Arg.Any<Action<IServiceCollection>>()).Returns(mockDepMgmtPlugin);
-            mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Is("testSrcPlugin"), Arg.Any<Action<IServiceCollection>>()).Returns(mockSrcCodePlugin);
-            
-            // Act & Assert: Should throw exception for first missing plugin
+            mockConfiguration.DataSourcePlugins.Returns(new List<string> { "testPlugin2", "missingB", "missingA" });
+            mockPluginLoader.ClearReceivedCalls();
+
             var ex = Assert.Throws<Exception>(() => new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProvider));
-            Assert.That(ex.Message.Contains("Unable to find plugin testPlugin2"));
+
+            Assert.That(ex.Message, Does.StartWith("Unable to find plugin missingB,"));
+            mockSLMSPlugin.Received(1).InitializePlugin(mockConfiguration);
+            foreach (var directory in mockConfiguration.PluginDirs)
+            {
+                mockPluginLoader.Received(1).LoadByName<IDataSourcePlugin>(directory, "missingB", Arg.Any<Action<IServiceCollection>>());
+            }
+            mockPluginLoader.DidNotReceive().LoadByName<IDataSourcePlugin>(Arg.Any<string>(), "missingA", Arg.Any<Action<IServiceCollection>>());
         }
 
         [UnitTestAttribute(
-            Identifier = "D4E5F6G7-H8I9-0123-DEFG-456789012345",
+            Identifier = "FA661B16-1ED4-4A3C-8F99-F3B5F1415698",
             Purpose = "Plugin loading validation when all plugins are missing",
             PostCondition = "Exception is thrown when all required plugins cannot be found")]
         [Test]
-        public void PluginLoading_AllPluginsMissing_VERIFIES_ExceptionThrownForFirstMissingPlugin()
+        public void PluginLoading_AllPluginsMissing_ExceptionThrownForFirstMissingPlugin()
         {
             // Setup: Configure mock to return null for all plugins
             mockPluginLoader.LoadByName<IDataSourcePlugin>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Action<IServiceCollection>>()).Returns((IDataSourcePlugin)null);
@@ -827,11 +830,11 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "E5F6G7H8-I9J0-1234-EFGH-567890123456",
+            Identifier = "672A620E-7991-4269-A51D-8531DE622357",
             Purpose = "Plugin loading validation with empty plugin list",
             PostCondition = "No exception is thrown when no plugins are configured")]
         [Test]
-        public void PluginLoading_EmptyPluginList_VERIFIES_NoExceptionThrown()
+        public void PluginLoading_EmptyPluginList_NoExceptionThrown()
         {
             // Setup: Configure empty plugin list
             mockConfiguration.DataSourcePlugins.Returns(new List<string>());

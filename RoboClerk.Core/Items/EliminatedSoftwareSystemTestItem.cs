@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace RoboClerk
 {
@@ -22,10 +23,19 @@ namespace RoboClerk
             TestCaseSteps = originalItem.TestCaseSteps.ToList();
         }
 
+        [JsonInclude]
         public string TestCaseState { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string TestCaseDescription { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public bool TestCaseAutomated { get; private set; }
+
+        [JsonInclude]
         public bool TestCaseToUnitTest { get; private set; }
+
+        [JsonInclude]
         public List<TestStep> TestCaseSteps { get; private set; } = new();
     }
 }

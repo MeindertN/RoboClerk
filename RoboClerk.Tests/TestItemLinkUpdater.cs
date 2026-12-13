@@ -568,6 +568,7 @@ namespace RoboClerk.Tests
 
             // Assert
             plugin.Received().EliminateItem("REQ-001", "All items this item linked to were eliminated.", EliminationReason.LinkedItemMissing);
+            Assert.That(itemLinkUpdater.EliminatedItemIDs, Is.EqualTo(new[] { "REQ-001" }));
         }
 
         [Test]
@@ -650,6 +651,7 @@ namespace RoboClerk.Tests
 
             // Assert - REQ-002 should be eliminated because its only link (to REQ-003) was removed
             plugin.Received().EliminateItem("REQ-002", "All items this item linked to were eliminated.", EliminationReason.LinkedItemMissing);
+            Assert.That(itemLinkUpdater.EliminatedItemIDs, Is.EqualTo(new[] { "REQ-002" }));
             
             // Verify the link was actually removed from REQ-002
             Assert.That(requirement2.LinkedItems.Count(), Is.EqualTo(0), "REQ-002 should have no remaining links");
@@ -697,6 +699,75 @@ namespace RoboClerk.Tests
             Assert.That(eliminatedIds.Count, Is.EqualTo(0), "EliminatedItemIDs should be empty initially");
             Assert.That(eliminatedIds, Is.InstanceOf<System.Collections.Generic.IReadOnlyList<string>>(), 
                 "EliminatedItemIDs should be a read-only list");
+        }
+
+        [UnitTestAttribute(
+            Identifier = "f078da10-b616-4387-a4d0-862dec7e3de7",
+            Purpose = "Update links across two plugins when a filtered result causes a unit test and then its dependent result to be eliminated",
+            PostCondition = "The update reports both new eliminations across rescans and the next update reports none")]
+        [Test]
+        public void EliminatedItemIDs_IncludeAllRescansAndResetOnNextUpdate()
+        {
+            var filtered = new TestResult("UT-1", TestType.UNIT, TestResultStatus.FAIL) { ItemID = "OLD" };
+            var test = new UnitTestItem { ItemID = "UT-1" };
+            test.AddLinkedItem(new ItemLink(filtered.ItemID, ItemLinkType.Result));
+            var result = new TestResult(test.ItemID, TestType.UNIT, TestResultStatus.PASS) { ItemID = "NEW" };
+            var resultsPlugin = Substitute.For<IDataSourcePlugin>();
+            resultsPlugin.GetEliminatedTestResults().Returns(new[]
+            {
+                new EliminatedTestResult(filtered, "Excluded", EliminationReason.FilteredOut)
+            });
+
+            var tests = new List<UnitTestItem> { test };
+            var eliminatedTests = new List<EliminatedUnitTestItem>();
+            plugin.GetUnitTests().Returns(tests);
+            plugin.GetEliminatedUnitTests().Returns(eliminatedTests);
+            plugin.When(p => p.EliminateItem(test.ItemID, Arg.Any<string>(), EliminationReason.LinkedItemMissing))
+                .Do(call =>
+                {
+                    tests.Remove(test);
+                    eliminatedTests.Add(new EliminatedUnitTestItem(test, call.ArgAt<string>(1), EliminationReason.LinkedItemMissing));
+                });
+            var results = new List<TestResult> { result };
+            resultsPlugin.GetTestResults().Returns(results);
+            resultsPlugin.When(p => p.EliminateItem(result.ItemID, Arg.Any<string>(), EliminationReason.LinkedItemMissing))
+                .Do(_ => results.Remove(result));
+            var plugins = new List<IDataSourcePlugin> { plugin, resultsPlugin };
+
+            itemLinkUpdater.UpdateAllItemLinks(plugins);
+
+            Assert.That(tests, Is.Empty);
+            Assert.That(results, Is.Empty);
+            Assert.That(itemLinkUpdater.EliminatedItemIDs, Is.EqualTo(new[] { "UT-1", "NEW" }));
+
+            itemLinkUpdater.UpdateAllItemLinks(plugins);
+
+            Assert.That(itemLinkUpdater.EliminatedItemIDs, Is.Empty);
+        }
+
+        [UnitTestAttribute(
+            Identifier = "9182f40a-3f34-4200-8541-6027f708eb67",
+            Purpose = "Attempt to eliminate a requirement when the plugin rejects the operation",
+            PostCondition = "The plugin error propagates and the rejected item is absent from EliminatedItemIDs")]
+        [Test]
+        public void EliminatedItemIDs_ExcludeFailedEliminations()
+        {
+            var source = new RequirementItem(RequirementType.SystemRequirement) { ItemID = "REQ-1" };
+            var target = new RequirementItem(RequirementType.SystemRequirement) { ItemID = "REQ-2" };
+            source.AddLinkedItem(new ItemLink(target.ItemID, ItemLinkType.Related));
+            plugin.GetSystemRequirements().Returns(new[] { source });
+            plugin.GetEliminatedSystemRequirements().Returns(new[]
+            {
+                new EliminatedRequirementItem(target, "Excluded", EliminationReason.FilteredOut)
+            });
+            var failure = new System.InvalidOperationException("Elimination failed");
+            plugin.When(p => p.EliminateItem(source.ItemID, Arg.Any<string>(), EliminationReason.LinkedItemMissing))
+                .Do(_ => throw failure);
+
+            var error = Assert.Throws<System.InvalidOperationException>(() => itemLinkUpdater.UpdateAllItemLinks([plugin]));
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(itemLinkUpdater.EliminatedItemIDs, Is.Empty);
         }
 
         private void SetupEliminatedItemMethods()

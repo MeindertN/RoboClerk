@@ -112,15 +112,18 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "73A8E1F6-4031-423F-9DE4-CCDFDAC2B585",
-        Purpose = "Unit Test content creator is created and is supplied with a tag for a single unit test which is linked to a non-existent item",
-        PostCondition = "Exception is thrown")]
+        Purpose = "Render a unit test linked to a missing target",
+        PostCondition = "The renderer looks up target1 and reports an invalid trace link as the cause of the failure")]
         [Test]
         public void CreateUnitTestCC5()
         {
             var sst = new UnitTest(dataSources, traceAnalysis, config);
             var tag = new RoboClerkTextTag(0, 31, "@@SLMS:UnitTest(ItemID=tcid1)@@", true);
             
-            Assert.Throws<AggregateException>(()=>sst.GetContent(tag, documentConfig));
+            var error = Assert.Throws<AggregateException>(() => sst.GetContent(tag, documentConfig));
+            var cause = error.Flatten().InnerExceptions.Single();
+            Assert.That(cause.Message, Is.EqualTo("Item with invalid trace link encountered."));
+            dataSources.Received(1).GetItem("target1");
         }
 
         [UnitTestAttribute(
@@ -464,62 +467,19 @@ namespace RoboClerk.Tests
         [Test]
         public void CreateUnitTestCC_NaturalSortingComplex()
         {
-            // Arrange - Create test items with complex alphanumeric patterns
-            unittestItems.Clear();
-            
-            var tests = new[]
+            var rows = RenderSortedRows(
+            [
+                ("test1", "Version1.2.10.cs"),
+                ("test2", "Version1.2.2.cs"),
+                ("test3", "Version1.10.1.cs"),
+                ("test4", "Version1.2.3.cs"),
+                ("test5", "Version2.1.1.cs")
+            ]);
+
+            Assert.That(rows.Select(row => row.FileName), Is.EqualTo(new[]
             {
-                ("test1", "Version1.2.10.cs", "TestVersion1_2_10"),
-                ("test2", "Version1.2.2.cs", "TestVersion1_2_2"),
-                ("test3", "Version1.10.1.cs", "TestVersion1_10_1"),
-                ("test4", "Version1.2.3.cs", "TestVersion1_2_3"),
-                ("test5", "Version2.1.1.cs", "TestVersion2_1_1")
-            };
-
-            foreach (var (id, fileName, funcName) in tests)
-            {
-                var unittest = new UnitTestItem();
-                unittest.ItemID = id;
-                unittest.UnitTestFileName = fileName;
-                unittest.UnitTestFunctionName = funcName;
-                unittest.UnitTestPurpose = $"Purpose for {id}";
-                unittest.UnitTestAcceptanceCriteria = $"Criteria for {id}";
-                unittestItems.Add(unittest);
-            }
-
-            // Update the data source mock
-            var te = new TraceEntity("UnitTest", "unittest", "ut", TraceEntityType.Truth);
-            dataSources.GetItems(te).Returns(unittestItems);
-            foreach (var (id, _, _) in tests)
-            {
-                dataSources.GetItem(id).Returns(unittestItems.Find(t => t.ItemID == id));
-            }
-
-            var sst = new UnitTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 52, "@@SLMS:UnitTest(brief=true,sortby=UnitTestFileName)@@", true);
-
-            // Act
-            string content = sst.GetContent(tag, documentConfig);
-
-            // Assert - Natural sorting should give proper version ordering
-            // Expected order: Version1.2.2.cs, Version1.2.3.cs, Version1.2.10.cs, Version1.10.1.cs, Version2.1.1.cs
-            Assert.That(content.Contains("Version1.2.2.cs"), Is.True);
-            Assert.That(content.Contains("Version1.2.3.cs"), Is.True);
-            Assert.That(content.Contains("Version1.2.10.cs"), Is.True);
-            Assert.That(content.Contains("Version1.10.1.cs"), Is.True);
-            Assert.That(content.Contains("Version2.1.1.cs"), Is.True);
-            
-            // Verify the order by checking positions
-            int pos122 = content.IndexOf("Version1.2.2.cs");
-            int pos123 = content.IndexOf("Version1.2.3.cs");
-            int pos1210 = content.IndexOf("Version1.2.10.cs");
-            int pos1101 = content.IndexOf("Version1.10.1.cs");
-            int pos211 = content.IndexOf("Version2.1.1.cs");
-            
-            Assert.That(pos122 < pos123, "Version1.2.2.cs should come before Version1.2.3.cs");
-            Assert.That(pos123 < pos1210, "Version1.2.3.cs should come before Version1.2.10.cs");
-            Assert.That(pos1210 < pos1101, "Version1.2.10.cs should come before Version1.10.1.cs");
-            Assert.That(pos1101 < pos211, "Version1.10.1.cs should come before Version2.1.1.cs");
+                "Version1.2.2.cs", "Version1.2.3.cs", "Version1.2.10.cs", "Version1.10.1.cs", "Version2.1.1.cs"
+            }));
         }
 
         [UnitTestAttribute(
@@ -529,55 +489,17 @@ namespace RoboClerk.Tests
         [Test]
         public void CreateUnitTestCC_NaturalSortingItemID()
         {
-            // Arrange - Create test items with ItemIDs that demonstrate natural sorting
-            unittestItems.Clear();
-            
-            var tests = new[]
-            {
-                ("TEST_100", "TestFile.cs", "Function100"),
-                ("TEST_2", "TestFile.cs", "Function2"),
-                ("TEST_10", "TestFile.cs", "Function10"),
-                ("TEST_1", "TestFile.cs", "Function1"),
-                ("TEST_20", "TestFile.cs", "Function20")
-            };
+            var rows = RenderSortedRows(
+            [
+                ("TEST_100", "TestFile.cs"),
+                ("TEST_2", "TestFile.cs"),
+                ("TEST_10", "TestFile.cs"),
+                ("TEST_1", "TestFile.cs"),
+                ("TEST_20", "TestFile.cs")
+            ], sortBy: nameof(UnitTestItem.ItemID));
 
-            foreach (var (id, fileName, funcName) in tests)
-            {
-                var unittest = new UnitTestItem();
-                unittest.ItemID = id;
-                unittest.UnitTestFileName = fileName;
-                unittest.UnitTestFunctionName = funcName;
-                unittest.UnitTestPurpose = $"Purpose for {id}";
-                unittest.UnitTestAcceptanceCriteria = $"Criteria for {id}";
-                unittestItems.Add(unittest);
-            }
-
-            // Update the data source mock
-            var te = new TraceEntity("UnitTest", "unittest", "ut", TraceEntityType.Truth);
-            dataSources.GetItems(te).Returns(unittestItems);
-            foreach (var (id, _, _) in tests)
-            {
-                dataSources.GetItem(id).Returns(unittestItems.Find(t => t.ItemID == id));
-            }
-
-            var sst = new UnitTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 43, "@@SLMS:UnitTest(brief=true,sortby=ItemID)@@", true);
-
-            // Act
-            string content = sst.GetContent(tag, documentConfig);
-
-            // Assert - Natural sorting should give: TEST_1, TEST_2, TEST_10, TEST_20, TEST_100
-            // (NOT string sort: TEST_1, TEST_10, TEST_100, TEST_2, TEST_20)
-            int pos1 = content.IndexOf("TEST_1");
-            int pos2 = content.IndexOf("TEST_2");
-            int pos10 = content.IndexOf("TEST_10");
-            int pos20 = content.IndexOf("TEST_20");
-            int pos100 = content.IndexOf("TEST_100");
-            
-            Assert.That(pos1 < pos2, "TEST_1 should come before TEST_2");
-            Assert.That(pos2 < pos10, "TEST_2 should come before TEST_10");
-            Assert.That(pos10 < pos20, "TEST_10 should come before TEST_20");
-            Assert.That(pos20 < pos100, "TEST_20 should come before TEST_100");
+            Assert.That(rows.Select(row => row.Id),
+                Is.EqualTo(new[] { "TEST_1", "TEST_2", "TEST_10", "TEST_20", "TEST_100" }));
         }
 
         [UnitTestAttribute(
@@ -587,111 +509,37 @@ namespace RoboClerk.Tests
         [Test]
         public void CreateUnitTestCC_NaturalSortingMixed()
         {
-            // Arrange - Create test items that mix text and numbers
-            unittestItems.Clear();
-            
-            var tests = new[]
-            {
-                ("test1", "B10File.cs", "FunctionB10"),
-                ("test2", "A2File.cs", "FunctionA2"),
-                ("test3", "B2File.cs", "FunctionB2"),
-                ("test4", "A10File.cs", "FunctionA10"),
-                ("test5", "C1File.cs", "FunctionC1")
-            };
+            var rows = RenderSortedRows(
+            [
+                ("test1", "B10File.cs"),
+                ("test2", "A2File.cs"),
+                ("test3", "B2File.cs"),
+                ("test4", "A10File.cs"),
+                ("test5", "C1File.cs")
+            ]);
 
-            foreach (var (id, fileName, funcName) in tests)
-            {
-                var unittest = new UnitTestItem();
-                unittest.ItemID = id;
-                unittest.UnitTestFileName = fileName;
-                unittest.UnitTestFunctionName = funcName;
-                unittest.UnitTestPurpose = $"Purpose for {id}";
-                unittest.UnitTestAcceptanceCriteria = $"Criteria for {id}";
-                unittestItems.Add(unittest);
-            }
-
-            // Update the data source mock
-            var te = new TraceEntity("UnitTest", "unittest", "ut", TraceEntityType.Truth);
-            dataSources.GetItems(te).Returns(unittestItems);
-            foreach (var (id, _, _) in tests)
-            {
-                dataSources.GetItem(id).Returns(unittestItems.Find(t => t.ItemID == id));
-            }
-
-            var sst = new UnitTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 52, "@@SLMS:UnitTest(brief=true,sortby=UnitTestFileName)@@", true);
-
-            // Act
-            string content = sst.GetContent(tag, documentConfig);
-
-            // Assert - Natural sorting should give: A2File.cs, A10File.cs, B2File.cs, B10File.cs, C1File.cs
-            int posA2 = content.IndexOf("A2File.cs");
-            int posA10 = content.IndexOf("A10File.cs");
-            int posB2 = content.IndexOf("B2File.cs");
-            int posB10 = content.IndexOf("B10File.cs");
-            int posC1 = content.IndexOf("C1File.cs");
-            
-            Assert.That(posA2 < posA10, "A2File.cs should come before A10File.cs");
-            Assert.That(posA10 < posB2, "A10File.cs should come before B2File.cs");
-            Assert.That(posB2 < posB10, "B2File.cs should come before B10File.cs");
-            Assert.That(posB10 < posC1, "B10File.cs should come before C1File.cs");
+            Assert.That(rows.Select(row => row.FileName),
+                Is.EqualTo(new[] { "A2File.cs", "A10File.cs", "B2File.cs", "B10File.cs", "C1File.cs" }));
         }
 
         [UnitTestAttribute(
         Identifier = "85d3a000-5e6e-4acf-8b55-e75d5b6febf2",
         Purpose = "Unit Test content creator handles natural sorting with leading zeros",
-        PostCondition = "Leading zeros in numeric parts are handled correctly")]
+        PostCondition = "The file names retain their padding and follow numeric order even when digit widths differ")]
         [Test]
         public void CreateUnitTestCC_NaturalSortingLeadingZeros()
         {
-            // Arrange - Create test items with leading zeros
-            unittestItems.Clear();
-            
-            var tests = new[]
-            {
-                ("test1", "File001.cs", "Function001"),
-                ("test2", "File010.cs", "Function010"),
-                ("test3", "File002.cs", "Function002"),
-                ("test4", "File100.cs", "Function100"),
-                ("test5", "File020.cs", "Function020")
-            };
+            var rows = RenderSortedRows(
+            [
+                ("test1", "File001.cs"),
+                ("test2", "File010.cs"),
+                ("test3", "File2.cs"),
+                ("test4", "File100.cs"),
+                ("test5", "File0020.cs")
+            ]);
 
-            foreach (var (id, fileName, funcName) in tests)
-            {
-                var unittest = new UnitTestItem();
-                unittest.ItemID = id;
-                unittest.UnitTestFileName = fileName;
-                unittest.UnitTestFunctionName = funcName;
-                unittest.UnitTestPurpose = $"Purpose for {id}";
-                unittest.UnitTestAcceptanceCriteria = $"Criteria for {id}";
-                unittestItems.Add(unittest);
-            }
-
-            // Update the data source mock
-            var te = new TraceEntity("UnitTest", "unittest", "ut", TraceEntityType.Truth);
-            dataSources.GetItems(te).Returns(unittestItems);
-            foreach (var (id, _, _) in tests)
-            {
-                dataSources.GetItem(id).Returns(unittestItems.Find(t => t.ItemID == id));
-            }
-
-            var sst = new UnitTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 52, "@@SLMS:UnitTest(brief=true,sortby=UnitTestFileName)@@", true);
-
-            // Act
-            string content = sst.GetContent(tag, documentConfig);
-
-            // Assert - Natural sorting should treat these as numbers: File001.cs, File002.cs, File010.cs, File020.cs, File100.cs
-            int pos001 = content.IndexOf("File001.cs");
-            int pos002 = content.IndexOf("File002.cs");
-            int pos010 = content.IndexOf("File010.cs");
-            int pos020 = content.IndexOf("File020.cs");
-            int pos100 = content.IndexOf("File100.cs");
-            
-            Assert.That(pos001 < pos002, "File001.cs should come before File002.cs");
-            Assert.That(pos002 < pos010, "File002.cs should come before File010.cs");
-            Assert.That(pos010 < pos020, "File010.cs should come before File020.cs");
-            Assert.That(pos020 < pos100, "File020.cs should come before File100.cs");
+            Assert.That(rows.Select(row => row.FileName),
+                Is.EqualTo(new[] { "File001.cs", "File2.cs", "File010.cs", "File0020.cs", "File100.cs" }));
         }
 
         [UnitTestAttribute(
@@ -701,51 +549,48 @@ namespace RoboClerk.Tests
         [Test]
         public void CreateUnitTestCC_NaturalSortingDescending()
         {
-            // Arrange - Create test items with numeric filenames
+            var rows = RenderSortedRows(
+            [
+                ("test1", "Test1.cs"),
+                ("test2", "Test10.cs"),
+                ("test3", "Test2.cs"),
+                ("test4", "Test20.cs")
+            ], descending: true);
+
+            Assert.That(rows.Select(row => row.FileName),
+                Is.EqualTo(new[] { "Test20.cs", "Test10.cs", "Test2.cs", "Test1.cs" }));
+        }
+
+        private (string Id, string FileName)[] RenderSortedRows(
+            (string Id, string FileName)[] tests, string sortBy = nameof(UnitTestItem.UnitTestFileName), bool descending = false)
+        {
             unittestItems.Clear();
-            
-            var tests = new[]
+            foreach (var (id, fileName) in tests)
             {
-                ("test1", "Test1.cs", "Function1"),
-                ("test2", "Test10.cs", "Function10"),
-                ("test3", "Test2.cs", "Function2"),
-                ("test4", "Test20.cs", "Function20")
-            };
-
-            foreach (var (id, fileName, funcName) in tests)
-            {
-                var unittest = new UnitTestItem();
-                unittest.ItemID = id;
-                unittest.UnitTestFileName = fileName;
-                unittest.UnitTestFunctionName = funcName;
-                unittest.UnitTestPurpose = $"Purpose for {id}";
-                unittest.UnitTestAcceptanceCriteria = $"Criteria for {id}";
-                unittestItems.Add(unittest);
+                var item = new UnitTestItem
+                {
+                    ItemID = id,
+                    UnitTestFileName = fileName,
+                    UnitTestFunctionName = "TestFunction",
+                    UnitTestPurpose = "Test purpose",
+                    UnitTestAcceptanceCriteria = "Test criteria"
+                };
+                unittestItems.Add(item);
+                dataSources.GetItem(id).Returns(item);
             }
 
-            // Update the data source mock
-            var te = new TraceEntity("UnitTest", "unittest", "ut", TraceEntityType.Truth);
-            dataSources.GetItems(te).Returns(unittestItems);
-            foreach (var (id, _, _) in tests)
-            {
-                dataSources.GetItem(id).Returns(unittestItems.Find(t => t.ItemID == id));
-            }
+            var creator = new UnitTest(dataSources, traceAnalysis, config);
+            var order = descending ? ",sortorder=desc" : string.Empty;
+            var text = $"@@SLMS:UnitTest(brief=true,sortby={sortBy}{order})@@";
+            var tag = new RoboClerkTextTag(0, text.Length, text, true);
+            string content = creator.GetContent(tag, documentConfig);
 
-            var sst = new UnitTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 66, "@@SLMS:UnitTest(brief=true,sortby=UnitTestFileName,sortorder=desc)@@", true);
-
-            // Act
-            string content = sst.GetContent(tag, documentConfig);
-
-            // Assert - Natural sorting descending should give: Test20.cs, Test10.cs, Test2.cs, Test1.cs
-            int pos20 = content.IndexOf("Test20.cs");
-            int pos10 = content.IndexOf("Test10.cs");
-            int pos2 = content.IndexOf("Test2.cs");
-            int pos1 = content.IndexOf("Test1.cs");
-            
-            Assert.That(pos20 < pos10, "Test20.cs should come before Test10.cs in descending order");
-            Assert.That(pos10 < pos2, "Test10.cs should come before Test2.cs in descending order");
-            Assert.That(pos2 < pos1, "Test2.cs should come before Test1.cs in descending order");
+            // The brief table lists the file name, function name and ID as its first three columns.
+            var rows = content.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(line => line != "|====")
+                .Skip(1) // Header
+                .Select(line => line.Split('|', StringSplitOptions.TrimEntries));
+            return rows.Select(cells => (cells[3], cells[1])).ToArray();
         }
 
         [UnitTestAttribute(

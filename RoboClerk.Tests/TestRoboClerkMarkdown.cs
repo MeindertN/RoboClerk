@@ -113,25 +113,25 @@ There is some text @@SLMS:inline()@@ in this line.
         [Test]
         public void Parameter_Syntax_Errors_Are_Detected_VERIFIES_Exception_Thrown_When_Equal_Sign_Missing()
         {
-            StringBuilder sb = new StringBuilder(validText);
-            sb.AppendLine("text@@Info:SWR(huff)@@ test");
-            Assert.Throws<TagInvalidException>(() => RoboClerkTextParser.ExtractRoboClerkTags(sb.ToString()));
+            const string malformed = "@@SLMS:SWR(huff)@@";
+            const string corrected = "@@SLMS:SWR(huff=puff)@@";
+            AssertMalformedParameter(malformed, corrected, ("HUFF", "puff"));
         }
 
         [Test]
         public void Parameter_Syntax_Errors_Are_Detected_VERIFIES_Exception_Thrown_When_Comma_Mismatched()
         {
-            StringBuilder sb = new StringBuilder(validText);
-            sb.AppendLine("text@@Info:SWR(,huff=puff)@@ test");
-            Assert.Throws<TagInvalidException>(() => RoboClerkTextParser.ExtractRoboClerkTags(sb.ToString()));
+            const string malformed = "@@SLMS:SWR(,huff=puff)@@";
+            const string corrected = "@@SLMS:SWR(huff=puff)@@";
+            AssertMalformedParameter(malformed, corrected, ("HUFF", "puff"));
         }
 
         [Test]
         public void Parameter_Syntax_Errors_Are_Detected_VERIFIES_Exception_Thrown_When_Equal_Sign_Missing_And_Comma()
         {
-            StringBuilder sb = new StringBuilder(validText);
-            sb.AppendLine("text@@Info:SWR(foo,huff=puff)@@ test");
-            Assert.Throws<TagInvalidException>(() => RoboClerkTextParser.ExtractRoboClerkTags(sb.ToString()));
+            const string malformed = "@@SLMS:SWR(foo,huff=puff)@@";
+            const string corrected = "@@SLMS:SWR(foo=bar,huff=puff)@@";
+            AssertMalformedParameter(malformed, corrected, ("FOO", "bar"), ("HUFF", "puff"));
         }
 
         [Test]
@@ -399,6 +399,15 @@ D";
             Assert.That(ex.Message, Is.EqualTo("test reason in test title template. Tag contents: test contents"));
             ex.SetLocation(5, teststring);
             Assert.That(ex.Message, Is.EqualTo("test reason in test title template at (2:5). Tag contents: test contents"));
+        }
+
+        private static void AssertMalformedParameter(string malformed, string corrected, params (string Key, string Value)[] expected)
+        {
+            var tag = RoboClerkTextParser.ExtractRoboClerkTags(corrected).Single();
+            Assert.That(tag.Parameters.Select(key => (key, tag.GetParameterOrDefault(key))), Is.EquivalentTo(expected));
+
+            var error = Assert.Throws<TagInvalidException>(() => RoboClerkTextParser.ExtractRoboClerkTags(malformed));
+            Assert.That(error.Reason, Is.EqualTo("Malformed element in parameter section of RoboClerk tag"));
         }
     }
 }

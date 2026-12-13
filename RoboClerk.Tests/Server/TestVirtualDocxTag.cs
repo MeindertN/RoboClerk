@@ -3,6 +3,7 @@ using NSubstitute;
 using RoboClerk.Server.Models;
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core;
+using RoboClerk.Core.DocxSupport;
 
 namespace RoboClerk.Tests.Server
 {
@@ -33,27 +34,25 @@ namespace RoboClerk.Tests.Server
             var tag = new VirtualDocxTag(contentControlId, roboclerkTag, mockConfiguration);
 
             // Assert
-            Assert.That(tag, Is.Not.Null);
+            Assert.That(((RoboClerkDocxTag)tag).ContentControlId, Is.EqualTo("12345"));
             Assert.That(tag.ContentControlId, Is.EqualTo(contentControlId));
         }
 
         [UnitTestAttribute(
             Identifier = "A57D2F48-6698-4086-B0E4-CA3F5071B999",
             Purpose = "VirtualDocxTag is created with non-numeric content control ID",
-            PostCondition = "Tag is created with ID converted to hash")]
+            PostCondition = "The virtual ID preserves the input and the underlying Word control uses its numeric hash")]
         [Test]
         public void CreateVirtualDocxTag_NonNumericId_Success()
         {
-            // Arrange
-            string contentControlId = "my-content-control-guid";
-            string roboclerkTag = "SLMS:SoftwareRequirement()";
+            foreach (var id in new[] { "my-content-control-guid", "another-control" })
+            {
+                var tag = new VirtualDocxTag(id, "SLMS:SoftwareRequirement()", mockConfiguration);
+                RoboClerkDocxTag wordControl = tag;
 
-            // Act
-            var tag = new VirtualDocxTag(contentControlId, roboclerkTag, mockConfiguration);
-
-            // Assert
-            Assert.That(tag, Is.Not.Null);
-            Assert.That(tag.ContentControlId, Is.EqualTo(contentControlId));
+                Assert.That(tag.ContentControlId, Is.EqualTo(id));
+                Assert.That(wordControl.ContentControlId, Is.EqualTo(System.Math.Abs(id.GetHashCode()).ToString()));
+            }
         }
 
         [UnitTestAttribute(

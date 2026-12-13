@@ -81,19 +81,23 @@ namespace RoboClerk.Tests.Server
         [UnitTestAttribute(
             Identifier = "8A9B3BD6-E136-401D-9797-400A9E1E1259",
             Purpose = "Load the configured data source using the injected plugin loader",
-            PostCondition = "The selected plugin is initialized with the project configuration and refreshed once")]
+            PostCondition = "The loader receives the project services and the selected plugin is initialized and refreshed once")]
         [Test]
         public void CreateDataSources_UsesPluginLoader()
         {
             var plugin = Substitute.For<IDataSourcePlugin>();
+            var services = new ServiceCollection();
             configuration.DataSourcePlugins.Returns(new List<string> { "TestSource" });
-            pluginLoader.LoadByName<IDataSourcePlugin>("plugins", "TestSource", Arg.Any<Action<IServiceCollection>>())
+            pluginLoader.LoadByName<IDataSourcePlugin>("plugins", "TestSource", Arg.Invoke<IServiceCollection>(services))
                 .Returns(plugin);
             var factory = new DataSourcesFactory(pluginLoader, fileProvider);
 
             using var sources = (PluginDataSources)factory.CreateDataSources(configuration);
+            using var provider = services.BuildServiceProvider();
 
             pluginLoader.Received(1).LoadByName<IDataSourcePlugin>("plugins", "TestSource", Arg.Any<Action<IServiceCollection>>());
+            Assert.That(provider.GetRequiredService<IConfiguration>(), Is.SameAs(configuration));
+            Assert.That(provider.GetRequiredService<IFileProviderPlugin>(), Is.SameAs(fileProvider));
             plugin.Received(1).InitializePlugin(configuration);
             plugin.Received(1).RefreshItems();
         }
@@ -115,6 +119,7 @@ namespace RoboClerk.Tests.Server
             using var sources = (PluginDataSources)factory.CreateDataSources(configuration);
 
             Assert.That(sources.GetTemplateFile("section.adoc"), Is.EqualTo("Project section"));
+            fileProvider.Received(1).Combine(directory, "section.adoc");
             fileProvider.Received(1).ReadAllText(path);
         }
 

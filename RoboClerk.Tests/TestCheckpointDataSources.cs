@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
 
 namespace RoboClerk.Tests
 {
@@ -114,12 +115,111 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "52FBE3FA-153F-4330-A119-5496DE0EF153",
-        Purpose = "Checkpoint datasources object is created",
-        PostCondition = "No exception is thrown")]
+        Purpose = "Open a legacy checkpoint that omits eliminated collections",
+        PostCondition = "Active records remain available and the omitted collections are empty")]
         [Test]
         public void CreateCheckpointDatasources()
         {
-            var cpds = new CheckpointDataSources(mockConfiguration,mockPluginLoader,mockFileProviderPlugin,"fake.json");
+            using var checkpoint = new CheckpointDataSources(mockConfiguration, mockPluginLoader, mockFileProviderPlugin, "fake.json");
+
+            Assert.That(checkpoint.GetAllSOUP().Single().ItemID, Is.EqualTo("17"));
+            Assert.That(checkpoint.GetAllEliminatedSOUP(), Is.Empty);
+            Assert.That(checkpoint.GetAllEliminatedAnomalies(), Is.Empty);
+            Assert.That(checkpoint.GetAllEliminatedDocContents(), Is.Empty);
+        }
+
+        private CheckpointDataSources SaveAndReopenCheckpoint()
+        {
+            const string fileName = "roundtrip.json";
+            using var source = new PluginDataSources(mockConfiguration, mockPluginLoader, mockFileProviderPlugin);
+            var path = mockFileSystem.Path.Combine(mockConfiguration.TemplateDir, fileName);
+            mockFileSystem.File.WriteAllText(path, source.ToJSON());
+
+            // Reopen without source plugins so the saved file is the only source of records.
+            mockConfiguration.DataSourcePlugins.Returns(new List<string>());
+            return new CheckpointDataSources(mockConfiguration, mockPluginLoader, mockFileProviderPlugin, fileName);
+        }
+
+        [UnitTestAttribute(
+            Identifier = "e75040c2-ca10-473d-adaf-4f6152b55cc1",
+            Purpose = "Save and reopen eliminated SOUP, anomaly and document content records without live plugins",
+            PostCondition = "The checkpoint retains each record's identity, details, links and elimination reason")]
+        [Test]
+        public void CheckpointRoundTrip_PreservesEliminatedComponentsAnomaliesAndContent()
+        {
+            var component = new SOUPItem { ItemID = "LIB-1", SOUPName = "Parser", SOUPVersion = "2.1", SOUPLinkedLib = true };
+            var anomaly = new AnomalyItem { ItemID = "BUG-1", AnomalyState = "Closed", AnomalySeverity = "High" };
+            anomaly.AddLinkedItem(new ItemLink(component.ItemID, ItemLinkType.Affects));
+            var content = new DocContentItem { ItemID = "DOC-1", DocContent = "Résumé\nSecond line" };
+            mockPlugin.GetEliminatedSOUP().Returns(new[]
+            {
+                new EliminatedSOUPItem(component, "Old version", EliminationReason.FilteredOut)
+            });
+            mockPlugin.GetEliminatedAnomalies().Returns(new[]
+            {
+                new EliminatedAnomalyItem(anomaly, "Component excluded", EliminationReason.LinkedItemMissing)
+            });
+            mockPlugin.GetEliminatedDocContents().Returns(new[]
+            {
+                new EliminatedDocContentItem(content, "Ignored document", EliminationReason.IgnoredLinkTarget)
+            });
+
+            using var checkpoint = SaveAndReopenCheckpoint();
+
+            var savedComponent = checkpoint.GetAllEliminatedSOUP().Single();
+            Assert.That((savedComponent.ItemID, savedComponent.SOUPName, savedComponent.SOUPVersion, savedComponent.SOUPLinkedLib),
+                Is.EqualTo(("LIB-1", "Parser", "2.1", true)));
+            var savedAnomaly = checkpoint.GetAllEliminatedAnomalies().Single();
+            Assert.That((savedAnomaly.ItemID, savedAnomaly.AnomalyState, savedAnomaly.AnomalySeverity),
+                Is.EqualTo(("BUG-1", "Closed", "High")));
+            Assert.That((savedAnomaly.EliminationType, savedAnomaly.EliminationReason),
+                Is.EqualTo((EliminationReason.LinkedItemMissing, "Component excluded")));
+            var link = savedAnomaly.LinkedItems.Single();
+            Assert.That((link.TargetID, link.LinkType), Is.EqualTo(("LIB-1", ItemLinkType.Affects)));
+            var savedContent = checkpoint.GetAllEliminatedDocContents().Single();
+            Assert.That((savedContent.ItemID, savedContent.DocContent), Is.EqualTo(("DOC-1", "Résumé\nSecond line")));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "da7d7025-1cef-46cf-8177-cd39f1b22222",
+            Purpose = "Save and reopen eliminated requirements, risks and software system tests",
+            PostCondition = "The checkpoint preserves requirement type and state, distinct risk scores and ordered test steps")]
+        [Test]
+        public void CheckpointRoundTrip_PreservesEliminatedRequirementRiskAndTestDetails()
+        {
+            var requirement = new RequirementItem(RequirementType.SoftwareRequirement) { ItemID = "SWR-1", RequirementState = "Draft" };
+            var risk = new RiskItem { ItemID = "RISK-1", RiskDetectabilityScore = 8, RiskModifiedDetScore = 3 };
+            var test = new SoftwareSystemTestItem { ItemID = "TEST-1", TestCaseAutomated = true };
+            test.AddTestCaseStep(new TestStep("1", "Open", "Ready"));
+            test.AddTestCaseStep(new TestStep("2", "Close", "Done"));
+            mockPlugin.GetEliminatedSoftwareRequirements().Returns(new[]
+            {
+                new EliminatedRequirementItem(requirement, "Draft", EliminationReason.FilteredOut)
+            });
+            mockPlugin.GetEliminatedRisks().Returns(new[]
+            {
+                new EliminatedRiskItem(risk, "Out of scope", EliminationReason.FilteredOut)
+            });
+            mockPlugin.GetEliminatedSoftwareSystemTests().Returns(new[]
+            {
+                new EliminatedSoftwareSystemTestItem(test, "Missing requirement", EliminationReason.LinkedItemMissing)
+            });
+
+            using var checkpoint = SaveAndReopenCheckpoint();
+
+            var savedRequirement = checkpoint.GetAllEliminatedSoftwareRequirements().Single();
+            var savedRisk = checkpoint.GetAllEliminatedRisks().Single();
+            var savedTest = checkpoint.GetAllEliminatedSoftwareSystemTests().Single();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(savedRequirement.ItemType, Is.EqualTo("SoftwareRequirement"));
+                Assert.That(savedRequirement.RequirementType, Is.EqualTo(RequirementType.SoftwareRequirement));
+                Assert.That(savedRequirement.RequirementState, Is.EqualTo("Draft"));
+                Assert.That((savedRisk.DetectabilityScore, savedRisk.ModifiedDetScore), Is.EqualTo((8, 3)));
+                Assert.That(savedTest.TestCaseAutomated, Is.True);
+                Assert.That(savedTest.TestCaseSteps.Select(step => (step.Step, step.Action, step.ExpectedResult)),
+                    Is.EqualTo(new[] { ("1", "Open", "Ready"), ("2", "Close", "Done") }));
+            }
         }
 
         [UnitTestAttribute(

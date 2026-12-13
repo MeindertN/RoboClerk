@@ -100,7 +100,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "A1B2C3D4-E5F6-7890-AVCD-EF1234567890",
+            Identifier = "4B0DD5E8-6261-4B63-A6EA-3264A7374C49",
             Purpose = "Verify that the converter correctly transforms unordered lists",
             PostCondition = "Textile unordered lists are converted to AsciiDoc unordered lists")]
         [Test]
@@ -210,22 +210,22 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "B8C9D0E1-F2A3-4567-89AB-CDEF01234567",
             Purpose = "Verify that the converter correctly transforms tables",
-            PostCondition = "Textile tables are converted to AsciiDoc tables")]
+            PostCondition = "The two-column AsciiDoc table contains both headers and both data rows in order")]
         [Test]
         public void TestTables()
         {
-            // Arrange
-            string textile = "|_. Header 1|_. Header 2|\n|Cell 1|Cell 2|";
+            const string textile = "|_. Header 1|_. Header 2|\n|Cell 1|Cell 2|\n|Cell 3|Cell 4|";
 
-            // Act
             string result = converter.Convert(textile);
 
-            // Assert
-            // Testing tables is complex due to the ProcessTables method
-            // This just checks that a table structure was created
-            ClassicAssert.IsTrue(result.Contains("[cols=\""));
-            ClassicAssert.IsTrue(result.Contains("|==="));
-            ClassicAssert.IsTrue(result.Contains("^Header 1"));
+            Assert.That(result.ReplaceLineEndings("\n").TrimEnd().Split('\n'), Is.EqualTo(new[]
+            {
+                "[cols=\"2*\"]", "|===",
+                "|^Header 1 |^Header 2",
+                "|Cell 1 |Cell 2",
+                "|Cell 3 |Cell 4",
+                "|==="
+            }));
         }
 
         [UnitTestAttribute(
@@ -375,7 +375,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "D4E5F6A7-B8C9-0123-4567-89ABCDEF014",
+            Identifier = "A23A532A-74F5-4994-8307-C505A5C07287",
             Purpose = "Verify that the converter correctly handles RoboClerk tags with textile formatting",
             PostCondition = "RoboClerk tags are preserved while textile formatting is converted")]
         [Test]
@@ -396,7 +396,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "E5F6A7B8-C9D0-1234-5678-9ABCDEF015",
+            Identifier = "31DFD656-734D-4DED-9456-AECB418558EA",
             Purpose = "Verify that the converter correctly handles empty RoboClerk tags",
             PostCondition = "Empty RoboClerk tags are preserved unchanged")]
         [Test]
@@ -413,9 +413,9 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "F6A7B8C9-D0E1-2345-6789-ABCDEF016",
+            Identifier = "E3C49D9C-7A93-4641-952B-FA2F33B3A647",
             Purpose = "Verify that the converter correctly handles RoboClerk tags in complex scenarios",
-            PostCondition = "RoboClerk tags are preserved in complex conversion scenarios")]
+            PostCondition = "A tag remains in its original list item, code block and table cell without loss or duplication")]
         [Test]
         public void TestRoboClerkTagsInComplexScenarios()
         {
@@ -425,14 +425,17 @@ namespace RoboClerk.Tests
             // Act
             string result = converter.Convert(textile);
 
-            // Assert
-            // Check that conversion happened
-            ClassicAssert.IsTrue(result.Contains("== Main Heading"));
-            ClassicAssert.IsTrue(result.Contains("* List item"));
-            ClassicAssert.IsTrue(result.Contains("....\nCode with @@tag@@"));
-            ClassicAssert.IsTrue(result.Contains("|==="));
-            // Check that RoboClerk tags are preserved
-            ClassicAssert.IsTrue(result.Contains("@@tag@@"));
+            var lines = result.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.That(lines, Is.EqualTo(new[]
+            {
+                "== Main Heading",
+                "* List item with @@tag@@", "* Another item",
+                "....", "Code with @@tag@@", "....",
+                "[cols=\"2*\"]", "|===",
+                "|^Header |^Content",
+                "|@@tag@@ |Normal content",
+                "|==="
+            }));
         }
     }
 }

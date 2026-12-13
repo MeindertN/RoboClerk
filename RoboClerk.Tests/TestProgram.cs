@@ -9,7 +9,6 @@ using System;
 using System.Collections.Generic;
 using NLog.Targets;
 using System.Linq;
-using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using System.IO;
 using NLog;
@@ -78,7 +77,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "B2C3D4E5-F6G7-8901-BCDE-F2W856789012",
+            Identifier = "0B703F32-F885-4BA9-8753-B7E497A363F1",
             Purpose = "RegisterAIPlugin validation when AI plugin is not configured",
             PostCondition = "No AI plugin is registered in service collection")]
         [Test]
@@ -102,7 +101,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "C3D4E5F6-G7H8-9012-CDEF-G23456789012",
+            Identifier = "92032436-1A13-43EB-89F0-69FB4B1A10BC",
             Purpose = "RegisterAIPlugin validation when AI plugin is null",
             PostCondition = "No AI plugin is registered in service collection")]
         [Test]
@@ -126,7 +125,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "D4E5F6G7-H8I9-0123-DEFG-H34567890123",
+            Identifier = "F0A34F91-92C2-4F23-844C-D6BD29B85C58",
             Purpose = "LoadAIPlugin validation when plugin is found",
             PostCondition = "Plugin is loaded and initialized successfully")]
         [Test]
@@ -157,7 +156,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "E5F6G7H8-I9J0-1234-EFGH-I45678901234",
+            Identifier = "4A519D68-58D0-4C2E-BC83-A963A63E0367",
             Purpose = "LoadAIPlugin validation when plugin is not found in any directory",
             PostCondition = "Null is returned and warning is logged")]
         [Test]
@@ -210,7 +209,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "F6G7H8I9-J0K1-2345-FGHI-J56789012345",
+            Identifier = "640A2218-3DA9-4E5E-BF2C-8CF5074700AD",
             Purpose = "LoadAIPlugin validation when plugin is found in second directory",
             PostCondition = "Plugin is loaded from second directory after first fails")]
         [Test]
@@ -249,7 +248,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "G7H8I9J0-K1L2-3456-GHIJ-K67890123456",
+            Identifier = "E8869796-48B0-4835-AC61-EFFC31407773",
             Purpose = "LoadAIPlugin validation when plugin loader throws exception",
             PostCondition = "Exception is caught, logged, and next directory is tried")]
         [Test]
@@ -301,7 +300,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "H8I9J0K1-L2M3-4567-HIJK-L78901234567",
+            Identifier = "8E099A06-E9C2-47D2-AC0E-2933F3C0CA34",
             Purpose = "LoadAIPlugin validation when plugin initialization throws exception",
             PostCondition = "null is returned due to initialization failure")]
         [Test]
@@ -336,77 +335,55 @@ namespace RoboClerk.Tests
         #region ConfigureLogging Tests
 
         [UnitTestAttribute(
-            Identifier = "I9J0K1L2-M3N4-5678-IJKL-M89012345678",
+            Identifier = "7FBA85E0-58EB-4ECC-9089-B3CE514A0F2B",
             Purpose = "ConfigureLogging validation with DEBUG log level",
             PostCondition = "NLog configuration is set up with DEBUG level")]
         [Test]
         public void ConfigureLogging_DebugLevel_DebugConfigurationSet()
         {
-            // Act
-            Assert.DoesNotThrow(() => logging.ConfigureLogging("DEBUG"));
+            logging.ConfigureLogging("DEBUG");
 
-            // Assert: Verify NLog configuration was set
-            Assert.That(NLog.LogManager.Configuration, Is.Not.Null, "NLog configuration should be set");
-            
-            var rules = NLog.LogManager.Configuration.LoggingRules;
-            Assert.That(rules.Count, Is.GreaterThan(0), "Should have logging rules configured");
-            
-            var debugRule = rules.FirstOrDefault(r => r.Levels.Contains(LogLevel.Debug));
-            Assert.That(debugRule, Is.Not.Null, "Should have DEBUG level rule configured");
+            Assert.That(LogManager.Configuration.LoggingRules.Single().Levels,
+                Is.EquivalentTo(new[] { LogLevel.Debug, LogLevel.Info, LogLevel.Warn, LogLevel.Error, LogLevel.Fatal }));
         }
 
         [UnitTestAttribute(
-            Identifier = "J0K1L2M3-N4O5-6789-JKLM-N90123456789",
+            Identifier = "E0B4302A-B9EB-4BC3-AC6D-EB096962B039",
             Purpose = "ConfigureLogging validation with WARN log level",
             PostCondition = "NLog configuration is set up with WARN level")]
         [Test]
         public void ConfigureLogging_WarnLevel_WarnConfigurationSet()
         {
-            // Act
-            Assert.DoesNotThrow(() => logging.ConfigureLogging("WARN"));
+            logging.ConfigureLogging("WARN");
 
-            // Assert: Verify NLog configuration was set
-            Assert.That(NLog.LogManager.Configuration, Is.Not.Null, "NLog configuration should be set");
-            
-            var rules = NLog.LogManager.Configuration.LoggingRules;
-            var warnRule = rules.FirstOrDefault(r => r.Levels.Contains(LogLevel.Warn) && !r.Levels.Contains(LogLevel.Debug));
-            Assert.That(warnRule, Is.Not.Null, "Should have WARN level rule configured without DEBUG");
+            Assert.That(LogManager.Configuration.LoggingRules.Single().Levels,
+                Is.EquivalentTo(new[] { LogLevel.Warn, LogLevel.Error, LogLevel.Fatal }));
         }
 
         [UnitTestAttribute(
-            Identifier = "K1L2M3N4-O5P6-7890-KLMN-O01234567890",
+            Identifier = "4C0A5921-67DA-451B-A111-AF695D862871",
             Purpose = "ConfigureLogging validation with default (INFO) log level",
             PostCondition = "NLog configuration is set up with INFO level")]
         [Test]
         public void ConfigureLogging_DefaultLevel_InfoConfigurationSet()
         {
-            // Act
-            Assert.DoesNotThrow(() => logging.ConfigureLogging("INFO"));
+            logging.ConfigureLogging("INFO");
 
-            // Assert: Verify NLog configuration was set
-            Assert.That(NLog.LogManager.Configuration, Is.Not.Null, "NLog configuration should be set");
-            
-            var rules = NLog.LogManager.Configuration.LoggingRules;
-            var infoRule = rules.FirstOrDefault(r => r.Levels.Contains(LogLevel.Info) && !r.Levels.Contains(LogLevel.Debug));
-            Assert.That(infoRule, Is.Not.Null, "Should have INFO level rule configured without DEBUG");
+            Assert.That(LogManager.Configuration.LoggingRules.Single().Levels,
+                Is.EquivalentTo(new[] { LogLevel.Info, LogLevel.Warn, LogLevel.Error, LogLevel.Fatal }));
         }
 
         [UnitTestAttribute(
-            Identifier = "L2M3N4O5-P6Q7-8901-LMNO-P12345678901",
-            Purpose = "ConfigureLogging validation with invalid configuration",
-            PostCondition = "Exception is thrown for invalid configuration")]
+            Identifier = "5D958B36-66EF-4356-A2EB-8C040AB44732",
+            Purpose = "Configure logging with an unrecognized log level",
+            PostCondition = "Logging falls back to INFO and enables only INFO, WARN, ERROR and FATAL")]
         [Test]
-        public void ConfigureLogging_InvalidConfiguration_ExceptionThrown()
+        public void ConfigureLogging_InvalidLevel_FallsBackToInfo()
         {
-            // Test that providing invalid log level still works (defaults to INFO)
-            // The ConfigureLogging method doesn't throw exceptions, it defaults to INFO
-            Assert.DoesNotThrow(() => logging.ConfigureLogging("INVALID"));
-            
-            // Verify it defaulted to INFO level behavior
-            Assert.That(NLog.LogManager.Configuration, Is.Not.Null, "NLog configuration should be set");
-            var rules = NLog.LogManager.Configuration.LoggingRules;
-            var infoRule = rules.FirstOrDefault(r => r.Levels.Contains(LogLevel.Info) && !r.Levels.Contains(LogLevel.Debug));
-            Assert.That(infoRule, Is.Not.Null, "Should have INFO level rule configured for invalid input");
+            logging.ConfigureLogging("INVALID");
+
+            Assert.That(LogManager.Configuration.LoggingRules.Single().Levels,
+                Is.EquivalentTo(new[] { LogLevel.Info, LogLevel.Warn, LogLevel.Error, LogLevel.Fatal }));
         }
 
         #endregion
@@ -414,7 +391,7 @@ namespace RoboClerk.Tests
         #region GetConfigOptions Tests
 
         [UnitTestAttribute(
-            Identifier = "M3N4O5P6-Q7R8-9012-MNOP-Q23456789012",
+            Identifier = "0128E314-6E86-46D2-B5EA-C889229D294C",
             Purpose = "GetConfigOptions validation with valid command line options",
             PostCondition = "Dictionary with parsed options is returned")]
         [Test]
@@ -435,7 +412,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "N4O5P6Q7-R8S9-0123-NOPQ-R34567890123",
+            Identifier = "2ECEE73D-70D7-4796-97BC-18FD467D2B36",
             Purpose = "GetConfigOptions validation with comma separation",
             PostCondition = "Comma separators are ignored")]
         [Test]
@@ -456,7 +433,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "O5P6Q7R8-S9T0-1234-OPQR-S45678901234",
+            Identifier = "95D1F313-E2B6-40A5-9E6F-0CE9643888E4",
             Purpose = "GetConfigOptions validation with invalid format",
             PostCondition = "Exception is thrown for malformed options")]
         [Test]
@@ -471,7 +448,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "P6Q7R8S9-T0U1-2345-PQRS-T56789012345",
+            Identifier = "D2B69625-C9C9-4C76-8FEF-2877E0E95F28",
             Purpose = "GetConfigOptions validation with empty input",
             PostCondition = "Empty dictionary is returned")]
         [Test]
@@ -493,77 +470,50 @@ namespace RoboClerk.Tests
         #region CleanOutputDirectory Tests
 
         [UnitTestAttribute(
-            Identifier = "Q7R8S9T0-U1V2-3456-QRST-U67890123456",
-            Purpose = "CleanOutputDirectory validation with mixed files",
-            PostCondition = "Only specified files are preserved")]
+            Identifier = "E5D86761-D357-46DE-B857-ACCD50E67A32",
+            Purpose = "Clean an output directory containing generated files, a .gitignore file and a subdirectory",
+            PostCondition = "Cleanup removes the generated files and preserves .gitignore, nested files and files outside the output directory")]
         [Test]
         public void CleanOutputDirectory_WithMixedFiles_CorrectFilesDeleted()
         {
-            // Setup
-            var outputDir = TestingHelpers.ConvertFilePath("C:\\temp\\output");
-            var files = new[]
+            var outputDir = TestingHelpers.ConvertFilePath(@"C:\project\output");
+            var gitIgnore = mockFileSystem.Path.Combine(outputDir, ".gitignore");
+            var archivedFile = mockFileSystem.Path.Combine(outputDir, "archive", "document1.html");
+            var inputFile = TestingHelpers.ConvertFilePath(@"C:\project\input\document2.adoc");
+            mockFileSystem.AddFile(gitIgnore, new MockFileData("*.html"));
+            mockFileSystem.AddFile(archivedFile, new MockFileData("archived document"));
+            mockFileSystem.AddFile(inputFile, new MockFileData("source document"));
+            foreach (var name in new[] { "document1.html", "document2.adoc", "RoboClerkLog.txt", "temp.tmp" })
             {
-                TestingHelpers.ConvertFilePath("C:\\temp\\output\\document1.html"),
-                TestingHelpers.ConvertFilePath("C:\\temp\\output\\document2.adoc"),
-                TestingHelpers.ConvertFilePath("C:\\temp\\output\\RoboClerkLog.txt"),
-                TestingHelpers.ConvertFilePath("C:\\temp\\output\\.gitignore"),
-                TestingHelpers.ConvertFilePath("C:\\temp\\output\\temp.tmp")
-            };
-
-            // Create a real temporary directory for this test
-            var tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-            Directory.CreateDirectory(tempDir);
-            var fileProvider = new LocalFileSystemPlugin(new FileSystem());
-
-            try
-            {
-                // Create test files
-                foreach (var file in files)
-                {
-                    var fileName = Path.GetFileName(file);
-                    var testFile = Path.Combine(tempDir, fileName);
-                    File.WriteAllText(testFile, "test content");
-                }
-
-                // Act
-                Assert.DoesNotThrow(() => Program.CleanOutputDirectory(fileProvider, tempDir, mockLogger));
-
-                // Assert
-                var remainingFiles = Directory.GetFiles(tempDir);
-                Assert.That(remainingFiles.Length, Is.EqualTo(1), "Should have 1 file remaining");
-                
-                var fileNames = remainingFiles.Select(Path.GetFileName).ToList();
-                Assert.That(fileNames, Does.Contain(".gitignore"), ".gitignore should be preserved");
-                Assert.That(fileNames, Does.Not.Contain("document1.html"), "document1.html should be deleted");
-                Assert.That(fileNames, Does.Not.Contain("document2.adoc"), "document2.adoc should be deleted");
-                Assert.That(fileNames, Does.Not.Contain("temp.tmp"), "temp.tmp should be deleted");
-                Assert.That(fileNames, Does.Not.Contain("RoboClerkLog.txt"), "RoboClerkLog.txt should be deleted");
-
-                // Verify info log was called
-                mockLogger.Received().Info("Cleaning output directory.");
+                mockFileSystem.AddFile(mockFileSystem.Path.Combine(outputDir, name), new MockFileData("generated content"));
             }
-            finally
-            {
-                if (Directory.Exists(tempDir))
-                {
-                    Directory.Delete(tempDir, true);
-                }
-            }
+            var fileProvider = new LocalFileSystemPlugin(mockFileSystem);
+
+            Program.CleanOutputDirectory(fileProvider, outputDir, mockLogger);
+
+            Assert.That(mockFileSystem.Directory.GetFiles(outputDir), Is.EquivalentTo(new[] { gitIgnore }));
+            Assert.That(mockFileSystem.File.ReadAllText(gitIgnore), Is.EqualTo("*.html"));
+            Assert.That(mockFileSystem.File.ReadAllText(archivedFile), Is.EqualTo("archived document"));
+            Assert.That(mockFileSystem.File.ReadAllText(inputFile), Is.EqualTo("source document"));
+            mockLogger.Received().Info("Cleaning output directory.");
         }
 
         [UnitTestAttribute(
-            Identifier = "R8S9T0U1-V2W3-4567-RSTU-V78901234567",
-            Purpose = "CleanOutputDirectory validation with non-existent directory",
-            PostCondition = "Exception is thrown for non-existent directory")]
+            Identifier = "39269492-35FA-46E4-AF2A-ECE557B81FD3",
+            Purpose = "Attempt to clean a missing output directory",
+            PostCondition = "Cleanup throws DirectoryNotFoundException, leaves the directory absent and preserves the input file")]
         [Test]
         public void CleanOutputDirectory_NonExistentDirectory_ExceptionThrown()
         {
-            // Setup
-            var nonExistentDir = @"C:\nonexistent\directory";
-            var fileProvider = new LocalFileSystemPlugin(new FileSystem());
+            var outputDir = TestingHelpers.ConvertFilePath(@"C:\project\output");
+            var inputFile = TestingHelpers.ConvertFilePath(@"C:\project\input\document.adoc");
+            mockFileSystem.AddFile(inputFile, new MockFileData("source document"));
+            var fileProvider = new LocalFileSystemPlugin(mockFileSystem);
 
-            // Act & Assert
-            Assert.Throws<DirectoryNotFoundException>(() => Program.CleanOutputDirectory(fileProvider, nonExistentDir, mockLogger));
+            Assert.Throws<DirectoryNotFoundException>(() => Program.CleanOutputDirectory(fileProvider, outputDir, mockLogger));
+
+            Assert.That(mockFileSystem.Directory.Exists(outputDir), Is.False);
+            Assert.That(mockFileSystem.File.ReadAllText(inputFile), Is.EqualTo("source document"));
         }
 
         #endregion
@@ -571,7 +521,7 @@ namespace RoboClerk.Tests
         #region RegisterContentCreators Tests
 
         [UnitTestAttribute(
-            Identifier = "S9T0U1V2-W3X4-5678-STUV-W89012345678",
+            Identifier = "75CB6CD6-7CC5-4DCD-AEF6-AEC23CF99B1B",
             Purpose = "RegisterContentCreators validation with service collection",
             PostCondition = "Content creators are registered in service collection")]
         [Test]
@@ -602,7 +552,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "T0U1V2W3-X4Y5-6789-TUVW-X90123456789",
+            Identifier = "6A99D617-3CE0-4441-8104-0FD0168C5F46",
             Purpose = "RegisterContentCreators validation with null service collection",
             PostCondition = "Exception is thrown for null service collection")]
         [Test]

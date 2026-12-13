@@ -366,15 +366,20 @@ namespace RoboClerk.Tests.Server
 
         [UnitTestAttribute(
             Identifier = "7b5e4cef-ae49-4262-9814-d11b027a7280",
-            Purpose = "UpdateProjectConfiguration returns BadRequest when validation fails",
-            PostCondition = "BadRequestObjectResult is returned")]
+            Purpose = "Submit a project configuration that fails validation",
+            PostCondition = "The bad request includes every validation error and warning and no update is attempted")]
         [Test]
         public async Task UpdateProjectConfiguration_ValidationFail_ReturnsBadRequest()
         {
             // Arrange
             string projectId = "proj1";
             var request = new ConfigurationContentRequest { Content = "config" };
-            var validationResult = new ConfigurationValidationResult { IsValid = false, Errors = new List<string> { "error" } };
+            var validationResult = new ConfigurationValidationResult
+            {
+                IsValid = false,
+                Errors = ["Missing project ID", "Missing template directory"],
+                Warnings = ["Unknown setting"]
+            };
 
             mockProjectManager.ValidateConfigurationUpdatesAsync(projectId, request.Content).Returns(validationResult);
 
@@ -384,6 +389,9 @@ namespace RoboClerk.Tests.Server
             // Assert
             var badRequestResult = result.Result as BadRequestObjectResult;
             Assert.That(badRequestResult, Is.Not.Null);
+            Assert.That(badRequestResult.Value, Has.Property("Errors").EqualTo(new[] { "Missing project ID", "Missing template directory" }));
+            Assert.That(badRequestResult.Value, Has.Property("Warnings").EqualTo(new[] { "Unknown setting" }));
+            await mockProjectManager.DidNotReceive().UpdateProjectConfigurationAsync(Arg.Any<string>(), Arg.Any<string>());
         }
 
         [UnitTestAttribute(
@@ -537,8 +545,8 @@ namespace RoboClerk.Tests.Server
 
         [UnitTestAttribute(
             Identifier = "ab80db78-c108-4262-8582-498471ebf57c",
-            Purpose = "HealthCheck returns Ok with status",
-            PostCondition = "OkObjectResult with status is returned")]
+            Purpose = "Request the server health check",
+            PostCondition = "The OK response identifies the RoboClerk Server API and reports healthy status")]
         [Test]
         public void HealthCheck_ReturnsOk()
         {
@@ -548,8 +556,8 @@ namespace RoboClerk.Tests.Server
             // Assert
             var okResult = result.Result as OkObjectResult;
             Assert.That(okResult, Is.Not.Null);
-            // We can't easily checking anonymous object props in unit tests without reflection or dynamic, 
-            // but checking it's not null and 200 OK is sufficient for controller test.
+            Assert.That(okResult.Value, Has.Property("status").EqualTo("healthy"));
+            Assert.That(okResult.Value, Has.Property("service").EqualTo("RoboClerk Server API"));
         }
     }
 }

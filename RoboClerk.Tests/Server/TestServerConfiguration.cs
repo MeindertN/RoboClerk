@@ -10,7 +10,7 @@ namespace RoboClerk.Tests.Server
         [UnitTestAttribute(
             Identifier = "4BABBB77-7892-488B-869D-13CA6323CF69",
             Purpose = "ServerConfiguration is created with default nested settings",
-            PostCondition = "All nested settings are initialized")]
+            PostCondition = "All sections are initialized and Git defaults to shallow clones with the expected timeout and size limit")]
         [Test]
         public void ServerConfiguration_DefaultConstructor_AllSettingsInitialized()
         {
@@ -27,6 +27,10 @@ namespace RoboClerk.Tests.Server
             Assert.That(config.Security, Is.Not.Null);
             Assert.That(config.FileSystem, Is.Not.Null);
             Assert.That(config.SharePoint, Is.Not.Null);
+            Assert.That(config.Git, Is.Not.Null);
+            Assert.That(config.Git.DefaultShallowClone, Is.True);
+            Assert.That(config.Git.CloneTimeoutSeconds, Is.EqualTo(300));
+            Assert.That(config.Git.MaxRepoSizeMB, Is.EqualTo(500));
             Assert.That(config.HealthCheck, Is.Not.Null);
             Assert.That(config.Monitoring, Is.Not.Null);
         }

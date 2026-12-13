@@ -343,38 +343,32 @@ namespace RoboClerk.Tests
 
         #region ConvertHtmlToOpenXml and ParseOpenXmlElement Tests
 
+        private const string ListHtml = "<ul><li>Item 1</li><li>Item 2</li></ul>";
+
+        private SdtElement AttachTestContentControl(WordprocessingDocument document)
+        {
+            var control = CreateTestContentControl("Config:SoftwareName()", "Old Content");
+            document.AddMainDocumentPart().Document = new Document(new Body(control));
+            return control;
+        }
+
         [UnitTestAttribute(
             Identifier = "2a0d27d3-afdc-4552-9459-3e8746d90f31",
-            Purpose = "ConvertContentToOpenXml handles basic HTML content",
-            PostCondition = "HTML content is converted to OpenXML and inserted into content control")]
+            Purpose = "Convert two HTML paragraphs with an encoded ampersand in an attached content control",
+            PostCondition = "Two OpenXML paragraphs contain the decoded text in order with no markup or old content")]
         [Test]
         public void ConvertContentToOpenXml_BasicHtml()
         {
-            using var ms = new MemoryStream();
-            using var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document);
-            var mainPart = doc.AddMainDocumentPart();
-            mainPart.Document = new Document(new Body());
-
-            var sdt = new SdtBlock(
-                new SdtProperties(
-                    new SdtId { Val = 12345678 },
-                    new Tag { Val = "Config:SoftwareName()" }
-                ),
-                new SdtContentBlock(
-                    new Paragraph(new Run(new Text("Old Content")))
-                )
-            );
-            mainPart.Document.Body.AppendChild(sdt);
-
+            using var stream = new MemoryStream();
+            using var doc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
+            var sdt = AttachTestContentControl(doc);
             var tag = new RoboClerkDocxTag(sdt, config);
-            tag.UpdateContent("<p>Simple HTML paragraph</p>");
+            tag.UpdateContent("<p>One &amp; two</p><p>Three</p>");
 
             tag.ConvertContentToOpenXml();
 
-            var paragraphs = sdt.Descendants<Paragraph>().ToList();
-            Assert.That(paragraphs.Count, Is.GreaterThan(0));
-            var allText = string.Join("", sdt.Descendants<Text>().Select(t => t.Text));
-            Assert.That(allText, Does.Contain("Simple HTML paragraph"));
+            Assert.That(sdt.Descendants<Paragraph>().Select(p => p.InnerText),
+                Is.EqualTo(new[] { "One & two", "Three" }));
         }
 
         [UnitTestAttribute(
@@ -384,84 +378,86 @@ namespace RoboClerk.Tests
         [Test]
         public void ConvertContentToOpenXml_HtmlWithFormatting()
         {
-            using var ms = new MemoryStream();
-            using var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document);
-            var mainPart = doc.AddMainDocumentPart();
-            mainPart.Document = new Document(new Body());
-
-            var sdt = new SdtBlock(
-                new SdtProperties(
-                    new SdtId { Val = 12345678 },
-                    new Tag { Val = "Config:SoftwareName()" }
-                ),
-                new SdtContentBlock(
-                    new Paragraph(new Run(new Text("Old")))
-                )
-            );
-            mainPart.Document.Body.AppendChild(sdt);
-
+            using var stream = new MemoryStream();
+            using var doc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
+            var sdt = AttachTestContentControl(doc);
             var tag = new RoboClerkDocxTag(sdt, config);
             tag.UpdateContent("<p><strong>Bold</strong> and <em>Italic</em></p>");
 
             tag.ConvertContentToOpenXml();
 
-            var allText = string.Join("", sdt.Descendants<Text>().Select(t => t.Text));
-            Assert.That(allText, Does.Contain("Bold"));
-            Assert.That(allText, Does.Contain("Italic"));
-
             var runs = sdt.Descendants<Run>().ToList();
-            Assert.That(runs.Any(r => r.RunProperties?.GetFirstChild<Bold>() != null), Is.True);
-            Assert.That(runs.Any(r => r.RunProperties?.GetFirstChild<Italic>() != null), Is.True);
+            Assert.That(sdt.InnerText, Is.EqualTo("Bold and Italic"));
+            Assert.That(runs.Where(r => r.RunProperties?.Bold != null).Select(r => r.InnerText),
+                Is.EqualTo(new[] { "Bold" }));
+            Assert.That(runs.Where(r => r.RunProperties?.Italic != null).Select(r => r.InnerText),
+                Is.EqualTo(new[] { "Italic" }));
         }
 
         [UnitTestAttribute(
             Identifier = "6c6c8996-3aa4-4a33-a1d9-c3826944b3d2",
-            Purpose = "ConvertContentToOpenXml handles HTML list",
-            PostCondition = "HTML list is converted to OpenXML paragraphs")]
+            Purpose = "Convert an HTML list into an attached content control",
+            PostCondition = "Each item occupies a separate paragraph at level zero of the same Word list")]
         [Test]
         public void ConvertContentToOpenXml_HtmlList()
         {
-            using var ms = new MemoryStream();
-            using var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document);
-            var mainPart = doc.AddMainDocumentPart();
-            mainPart.Document = new Document(new Body());
-
-            var sdt = new SdtBlock(
-                new SdtProperties(
-                    new SdtId { Val = 12345678 },
-                    new Tag { Val = "Config:SoftwareName()" }
-                ),
-                new SdtContentBlock(
-                    new Paragraph(new Run(new Text("Old")))
-                )
-            );
-            mainPart.Document.Body.AppendChild(sdt);
-
+            using var stream = new MemoryStream();
+            using var doc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
+            var sdt = AttachTestContentControl(doc);
             var tag = new RoboClerkDocxTag(sdt, config);
-            tag.UpdateContent("<ul><li>Item 1</li><li>Item 2</li></ul>");
+            tag.UpdateContent(ListHtml);
 
             tag.ConvertContentToOpenXml();
 
-            var allText = string.Join(" ", sdt.Descendants<Text>().Select(t => t.Text));
-            Assert.That(allText, Does.Contain("Item 1"));
-            Assert.That(allText, Does.Contain("Item 2"));
+            var paragraphs = sdt.Descendants<Paragraph>().ToList();
+            Assert.That(paragraphs.Select(p => p.InnerText), Is.EqualTo(new[] { "Item 1", "Item 2" }));
+            var numbering = paragraphs.Select(p => p.ParagraphProperties?.NumberingProperties).ToList();
+            Assert.That(numbering.Select(n => n?.NumberingLevelReference?.Val?.Value), Is.All.EqualTo(0));
+            var listId = numbering[0]?.NumberingId?.Val?.Value;
+            Assert.That(listId, Is.GreaterThan(0));
+            Assert.That(numbering[1]?.NumberingId?.Val?.Value, Is.EqualTo(listId));
         }
 
         [UnitTestAttribute(
             Identifier = "8d885e8c-c7c9-4c46-8bf3-ad6479c747dd",
-            Purpose = "ConvertContentToOpenXml falls back to plain text on invalid HTML",
-            PostCondition = "Invalid HTML is treated as plain text")]
+            Purpose = "Convert HTML in a content control detached from a Word document",
+            PostCondition = "The control contains the original HTML as literal text in one paragraph")]
         [Test]
-        public void ConvertContentToOpenXml_InvalidHtmlFallback()
+        public void ConvertContentToOpenXml_DetachedControlFallsBackToPlainText()
         {
+            const string html = "<p>Some HTML</p>";
             var sdt = CreateTestContentControl("Config:SoftwareName()", "Old");
             var tag = new RoboClerkDocxTag(sdt, config);
-            
-            tag.UpdateContent("<p>Some HTML</p>");
+            tag.UpdateContent(html);
+
             tag.ConvertContentToOpenXml();
 
-            var allText = string.Join("", sdt.Descendants<Text>().Select(t => t.Text));
-            Assert.That(allText, Does.Contain("<p>Some HTML</p>"));
+            Assert.That(sdt.Descendants<Paragraph>().Select(p => p.InnerText), Is.EqualTo(new[] { html }));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "4727d70d-dbfc-4edd-823b-6a6b083a9a11",
+            Purpose = "Convert a list when a read-only Word document prevents the converter from adding a numbering part",
+            PostCondition = "Conversion falls back to a single paragraph containing the original list markup")]
+        [Test]
+        public void ConvertContentToOpenXml_ReadOnlyDocumentFallsBackOnConversionFailure()
+        {
+            using var stream = new MemoryStream();
+            using (var writable = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
+            {
+                AttachTestContentControl(writable);
+            }
+
+            stream.Position = 0;
+            using var doc = WordprocessingDocument.Open(stream, false);
+            var sdt = doc.MainDocumentPart.Document.Descendants<SdtBlock>().Single();
+            var tag = new RoboClerkDocxTag(sdt, config);
+            tag.UpdateContent(ListHtml);
+
+            tag.ConvertContentToOpenXml();
+
+            _ = config.Received().OutputDir;
+            Assert.That(sdt.Descendants<Paragraph>().Select(p => p.InnerText), Is.EqualTo(new[] { ListHtml }));
         }
 
         [UnitTestAttribute(

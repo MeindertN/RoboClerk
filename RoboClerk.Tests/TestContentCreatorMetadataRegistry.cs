@@ -104,25 +104,22 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "aae49b7c-c621-45cb-b70f-ec2ba7f1cc3a",
-        Purpose = "Refresh forces re-initialization",
-        PostCondition = "Registry is re-initialized on next access")]
+        Purpose = "Refresh the registry after overriding a built-in provider and adding a custom provider",
+        PostCondition = "The next lookup restores the built-in metadata and retains the custom provider")]
         [Test]
         public void TestRefresh()
         {
-            // Ensure initialized
-            var count1 = ContentCreatorMetadataRegistry.GetAllMetadata(config, fileProvider).Count();
-            
-            // Add a custom one
-            ContentCreatorMetadataRegistry.Register("Temp", (c, f) => new ContentCreatorMetadata("T", "T", "T"));
-            var count2 = ContentCreatorMetadataRegistry.GetAllMetadata(config, fileProvider).Count();
-            Assert.That(count2, Is.EqualTo(count1 + 1));
-            
+            var original = ContentCreatorMetadataRegistry.GetMetadata("Document", config, fileProvider);
+            var replacement = new ContentCreatorMetadata("Document", "Override", "Temporary override");
+            var custom = new ContentCreatorMetadata("Custom", "Custom creator", "Custom provider");
+            ContentCreatorMetadataRegistry.Register("Document", (_, _) => replacement);
+            ContentCreatorMetadataRegistry.Register("Custom", (_, _) => custom);
+            Assert.That(ContentCreatorMetadataRegistry.GetMetadata("Document", config, fileProvider), Is.SameAs(replacement));
+
             ContentCreatorMetadataRegistry.Refresh();
-            
-            // After refresh, "Temp" should still be there because _metadataProviders wasn't cleared.
-            // But defaults are re-registered (overwriting if keys match).
-            var count3 = ContentCreatorMetadataRegistry.GetAllMetadata(config, fileProvider).Count();
-            Assert.That(count3, Is.EqualTo(count2)); 
+
+            Assert.That(ContentCreatorMetadataRegistry.GetMetadata("Document", config, fileProvider).Name, Is.EqualTo(original.Name));
+            Assert.That(ContentCreatorMetadataRegistry.GetMetadata("Custom", config, fileProvider), Is.SameAs(custom));
         }
 
         [UnitTestAttribute(

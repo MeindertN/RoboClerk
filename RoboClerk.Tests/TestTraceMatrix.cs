@@ -218,7 +218,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "A1B2C3D4-E5F6-7UD0-ABCD-EF1234567890",
+        Identifier = "5C68D80F-4F84-4841-A7A2-426012E272D7",
         Purpose = "Test project filtering functionality with matching project",
         PostCondition = "Only items matching the specified project are included")]
         [Test]
@@ -286,29 +286,35 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "EF99D0A2-7A0A-4F95-A55C-AC88D56C3DA2",
-        Purpose = "Test project filtering with mixed matching items",
-        PostCondition = "N/A entries are shown for filtered out items within included rows")]
+        Purpose = "Filter a system requirement with a matching document and software requirements in another project",
+        PostCondition = "Only SYS1 remains, with N/A in Specifications and Trace Present in SRS")]
         [Test]
         public void TestTraceMatrixWithProjectFilter_MixedMatching()
         {
             var trace = new TraceMatrix(dataSources, traceAnalysis, config);
             
-            // Set up mixed project scenario
             var te = traceAnalysis.GetTraceEntityForID("SystemRequirement");
             var teSWR = traceAnalysis.GetTraceEntityForID("SoftwareRequirement");
+            var teDoc = traceAnalysis.GetTraceEntityForID("SystemRequirementsSpec");
 
-            // SYS1 is ProjectA (included), but its SWR items are ProjectB (filtered out)
             matrix[te][0][0].ItemProject = "ProjectA";
+            matrix[te][1][0].ItemProject = "ProjectB";
             matrix[teSWR][0][0].ItemProject = "ProjectB";
             matrix[teSWR][0][1].ItemProject = "ProjectB";
+            matrix[teDoc][0][0].ItemProject = "ProjectA";
             
             string tagString = "@@SLMS:TraceMatrix(source=SystemRequirement,ItemProject=ProjectA)@@";
             var tag = new RoboClerkTextTag(0, tagString.Length, tagString, true);
             string result = trace.GetContent(tag, documentConfig);
             
-            // Should contain SYS1 row but with N/A for software requirements
-            Assert.That(result.Contains("SYS1"), Is.True);
-            Assert.That(result.Contains("N/A"), Is.True);
+            var rows = result.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            Assert.That(rows, Is.EqualTo(new[]
+            {
+                "|====",
+                "| Requirements | Specifications | SRS",
+                "| SYS1 | N/A | Trace Present",
+                "|===="
+            }));
         }
 
         [UnitTestAttribute(
@@ -453,6 +459,7 @@ namespace RoboClerk.Tests
         public void TestSetup()
         {
             config = Substitute.For<IConfiguration>();
+            config.OutputFormat.Returns("ASCIIDOC");
             dataSources = Substitute.For<IDataSources>();
             traceAnalysis = Substitute.For<ITraceabilityAnalysis>();
             var te = new TraceEntity("SystemRequirement", "Requirement", "SYS", TraceEntityType.Truth);
@@ -465,12 +472,14 @@ namespace RoboClerk.Tests
             matrix[te] = new List<List<Item>>()
             {
                 new List<Item>() { new RequirementItem(RequirementType.SystemRequirement) { ItemID = "SYS1", ItemProject = "ProjectA", ItemStatus = "Active" } },
-                new List<Item>() { new RequirementItem(RequirementType.SystemRequirement) { ItemID = "SYS2", ItemProject = "ProjectA", ItemStatus = "Cancelled" } }
+                new List<Item>() { new RequirementItem(RequirementType.SystemRequirement) { ItemID = "SYS2", ItemProject = "ProjectA", ItemStatus = "Cancelled" } },
+                new List<Item>() { new RequirementItem(RequirementType.SystemRequirement) { ItemID = "SYS3", ItemProject = "ProjectB", ItemStatus = "Active" } }
             };
             matrix[teSWR] = new List<List<Item>>()
             {
                 new List<Item>() { new RequirementItem(RequirementType.SoftwareRequirement) { ItemID = "SWR1", ItemProject = "ProjectA", ItemStatus = "Active" } },
-                new List<Item>() { new RequirementItem(RequirementType.SoftwareRequirement) { ItemID = "SWR2", ItemProject = "ProjectA", ItemStatus = "Cancelled" } }
+                new List<Item>() { new RequirementItem(RequirementType.SoftwareRequirement) { ItemID = "SWR2", ItemProject = "ProjectA", ItemStatus = "Cancelled" } },
+                new List<Item>() { new RequirementItem(RequirementType.SoftwareRequirement) { ItemID = "SWR3", ItemProject = "ProjectB", ItemStatus = "Active" } }
             };
 
             traceAnalysis.PerformAnalysis(dataSources, te).Returns(matrix);
@@ -490,9 +499,8 @@ namespace RoboClerk.Tests
             var tag = new RoboClerkTextTag(0, tagString.Length, tagString, true);
             string result = customTrace.GetContent(tag, documentConfig);
             
-            // Should include SYS1 (Active) but exclude SYS2 (Cancelled) even though both match project
-            Assert.That(result.Contains("SYS1"), Is.True);
-            Assert.That(result.Contains("SYS2"), Is.False);
+            var rows = result.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            Assert.That(rows, Is.EqualTo(new[] { "|====", "| Requirements | Specifications", "| SYS1 | SWR1", "|====" }));
         }
 
         [UnitTestAttribute(
@@ -507,9 +515,8 @@ namespace RoboClerk.Tests
             var tag = new RoboClerkTextTag(0, 46, "@@SLMS:TraceMatrix(source=SystemRequirement)@@", true);
             string result = customTrace.GetContent(tag, documentConfig);
             
-            // Should include SYS1 (Active) but exclude SYS2 (Cancelled)
-            Assert.That(result.Contains("SYS1"), Is.True);
-            Assert.That(result.Contains("SYS2"), Is.False);
+            var rows = result.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            Assert.That(rows, Is.EqualTo(new[] { "|====", "| Requirements | Specifications", "| SYS1 | SWR1", "| SYS3 | SWR3", "|====" }));
         }
     }
 }

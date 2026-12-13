@@ -12,6 +12,10 @@
     <None Remove="TestingTest.java" />
     <None Remove="TestSOUPContentCreator.cs~RF419ef34.TMP" />
     <EmbeddedResource Include="..\RoboClerk.Redmine\Configuration\RedmineSLMSPlugin.toml" LogicalName="RedmineSLMSPlugin.toml" />
+    <!-- Run documentation discovery against the sources compiled into this test assembly. -->
+    <EmbeddedResource Include="@(Compile)" LogicalName="RoboClerk.Tests/%(Identity)" WithCulture="false" />
+    <EmbeddedResource Include="..\RoboClerk.AnnotatedUnitTests\Configuration\AnnotatedUnitTestPlugin.toml" LogicalName="AnnotatedUnitTestPlugin.toml" />
+    <EmbeddedResource Include="..\RoboClerk.UnitTestFN\Configuration\UnitTestFNPlugin.toml" LogicalName="UnitTestFNPlugin.toml" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="10.1.1">
@@ -30,6 +34,7 @@
   <ItemGroup>
     <ProjectReference Include="..\RoboClerk.AnnotatedUnitTests\RoboClerk.AnnotatedUnitTests.csproj" />
     <ProjectReference Include="..\RoboClerk.Redmine\RoboClerk.Redmine.csproj" />
+    <ProjectReference Include="..\RoboClerk.SharePointFileProviderPlugin\RoboClerk.SharePointFileProvider.csproj" />
     <ProjectReference Include="..\RoboClerk.UnitTestFN\RoboClerk.UnitTestFN.csproj" />
     <ProjectReference Include="..\RoboClerk\RoboClerk.csproj" />
     <ProjectReference Include="..\RoboClerk.TestResultsFilePlugin\RoboClerk.TestResultsFilePlugin.csproj" />

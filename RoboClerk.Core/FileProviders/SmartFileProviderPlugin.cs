@@ -236,17 +236,27 @@ namespace RoboClerk.Core.FileProviders
             var (sourceProvider, actualSourcePath) = RouteRequest(sourcePath);
             var (destProvider, actualDestPath) = RouteRequest(destinationPath);
             
-            // If both paths use the same provider, use its native copy
             if (sourceProvider == destProvider)
             {
                 sourceProvider.CopyFile(actualSourcePath, actualDestPath, overwrite);
+                return;
             }
-            else
+
+            if (!overwrite && destProvider.FileExists(actualDestPath))
             {
-                // Cross-provider copy: read from source, write to destination
-                var bytes = sourceProvider.ReadAllBytes(actualSourcePath);
-                destProvider.WriteAllBytes(actualDestPath, bytes);
+                throw new IOException($"Destination file already exists: {destinationPath}");
             }
+
+            var bytes = sourceProvider.ReadAllBytes(actualSourcePath);
+            if (overwrite)
+            {
+                destProvider.WriteAllBytes(actualDestPath, bytes);
+                return;
+            }
+
+            // The destination can appear during the read. Enforce exclusivity at the write too.
+            using var destination = destProvider.OpenWrite(actualDestPath, FileMode.CreateNew);
+            destination.Write(bytes, 0, bytes.Length);
         }
 
         public void MoveFile(string sourcePath, string destinationPath, bool overwrite = false)
@@ -261,7 +271,7 @@ namespace RoboClerk.Core.FileProviders
             }
             else
             {
-                // Cross-provider move: copy then delete
+                // CopyFile must finish closing the destination, including any deferred upload.
                 CopyFile(sourcePath, destinationPath, overwrite);
                 sourceProvider.DeleteFile(actualSourcePath);
             }

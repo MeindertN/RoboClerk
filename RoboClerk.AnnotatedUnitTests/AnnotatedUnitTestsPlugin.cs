@@ -58,7 +58,7 @@ namespace RoboClerk.AnnotatedUnitTests
             {
                 logger.Error("Error reading configuration for Annotated Unit Test plugin.");
                 logger.Error(e);
-                throw new Exception("The Annotated Unit Test plugin could not read its configuration. Aborting...");
+                throw new Exception("The Annotated Unit Test plugin could not read its configuration. Aborting...", e);
             }
 
             ScanDirectoriesForSourceFiles();

@@ -47,8 +47,8 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "CDA4BF30-FDEF-42FC-B82C-0DA644636DA9",
-        Purpose = "Document content creator is fed an appropriate tag and documentConfig.",
-        PostCondition = "The expected strings are returned")]
+        Purpose = "Resolve document properties and generation time from document tags",
+        PostCondition = "The properties match the document and the timestamp falls within the generation interval to the minute")]
         [Test]
         public void TestDocumentCC1()
         {
@@ -81,11 +81,13 @@ namespace RoboClerk.Tests
 
             tagString = "@@Document:GenDateTime()@@";
             tag = new RoboClerkTextTag(0, tagString.Length, tagString, true);
+            var before = DateTime.Now;
             result = sst.GetContent(tag, documentConfig);
-            DateTime now = DateTime.Now;
-            DateTime dateTime = DateTime.Parse(result);
-            TimeSpan diff = now - dateTime;
-            Assert.That(diff.Minutes, Is.LessThanOrEqualTo(1));
+            var after = DateTime.Now;
+
+            var generated = DateTime.ParseExact(result, "yyyy/MM/dd HH:mm", System.Globalization.CultureInfo.CurrentCulture);
+            var firstMinute = before.AddTicks(-(before.Ticks % TimeSpan.TicksPerMinute));
+            Assert.That(generated, Is.InRange(firstMinute, after));
         }
 
         [UnitTestAttribute(

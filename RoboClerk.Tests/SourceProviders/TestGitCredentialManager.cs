@@ -164,7 +164,7 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "a1234567-6789-abcd-ef01-890123456789",
             Purpose = "Verify BuildAuthenticatedUrl builds GitHub authenticated URL correctly",
-            PostCondition = "URL contains x-access-token credential format")]
+            PostCondition = "The HTTPS URL uses x-access-token with the supplied token and preserves the GitHub repository path")]
         [Test]
         public void GitCredentialManager_BuildAuthenticatedUrl_GitHub_BuildsCorrectUrl()
         {
@@ -176,28 +176,25 @@ namespace RoboClerk.Tests
             var result = manager.BuildAuthenticatedUrl(originalUrl, GitAuthMethod.Token, "mytoken");
 
             // Assert
-            Assert.That(result, Does.Contain("x-access-token"));
-            Assert.That(result, Does.Contain("mytoken"));
-            Assert.That(result, Does.Contain("github.com"));
+            Assert.That(result, Is.EqualTo("https://x-access-token:mytoken@github.com/user/repo.git"));
         }
 
         [UnitTestAttribute(
             Identifier = "b2345678-789a-bcde-f012-901234567890",
             Purpose = "Verify BuildAuthenticatedUrl builds GitLab authenticated URL correctly",
-            PostCondition = "URL contains oauth2 credential format")]
+            PostCondition = "The HTTPS URL uses oauth2 with the supplied token and preserves the GitLab repository path")]
         [Test]
         public void GitCredentialManager_BuildAuthenticatedUrl_GitLab_BuildsCorrectUrl()
         {
             // Arrange
             var manager = new GitCredentialManager();
-            var originalUrl = "https://gitlab.com/user/repo.git";
+            var originalUrl = "https://gitlab.com/group/subgroup/repo.git";
 
             // Act
-            var result = manager.BuildAuthenticatedUrl(originalUrl, GitAuthMethod.Token, "mytoken");
+            var result = manager.BuildAuthenticatedUrl(originalUrl, GitAuthMethod.Token, "gitlab-test-token");
 
             // Assert
-            Assert.That(result, Does.Contain("oauth2"));
-            Assert.That(result, Does.Contain("gitlab.com"));
+            Assert.That(result, Is.EqualTo("https://oauth2:gitlab-test-token@gitlab.com/group/subgroup/repo.git"));
         }
 
         [UnitTestAttribute(

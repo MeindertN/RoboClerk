@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace RoboClerk
 {
@@ -35,9 +36,18 @@ namespace RoboClerk
             set => category = value;
         }
 
+        [JsonInclude]
         public string ItemType
         {
             get => type;
+            private init
+            {
+                // Eliminated items need the original type. Active items set it in their constructor.
+                if (string.IsNullOrEmpty(type))
+                {
+                    type = value;
+                }
+            }
         }
 
         public string ItemProject

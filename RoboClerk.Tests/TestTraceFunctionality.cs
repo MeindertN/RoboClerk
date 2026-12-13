@@ -586,31 +586,31 @@ namespace RoboClerk.Tests
         [Test]
         public void Duplicate_Truth_Entity_Name_VERIFIES_Duplicate_Truth_Entity_Names_Are_Detected()
         {
-            List<TraceEntity> truth = new List<TraceEntity>();
-            truth.Add(new TraceEntity("SystemRequirement", "SYS_name", "SYS", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareRequirement", "SWR_name", "SWR", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareSystemTest", "TC_name", "TC", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("UnitTest", "UT_name", "UT", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("Risk", "SWR_name", "RSK", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("Anomaly", "ANOMALY_name", "ANOMALY", TraceEntityType.Truth));
-            mockConfig.TruthEntities.Returns(truth);
-
-            Assert.Throws<Exception>(() => { new TraceabilityAnalysis(mockConfig); });
+            var truth = mockConfig.TruthEntities;
+            var index = truth.FindIndex(entity => entity.ID == "Risk");
+            var risk = truth[index];
+            var duplicateName = truth.Single(entity => entity.ID == "SoftwareRequirement").Name;
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
+            truth[index] = new TraceEntity(risk.ID, duplicateName, risk.Abbreviation, risk.EntityType);
+            var error = Assert.Throws<Exception>(() => new TraceabilityAnalysis(mockConfig));
+            Assert.That(error.Message, Does.StartWith("Detected a duplicate abbreviation or name in Truth.Risk."));
+            truth[index] = risk;
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
         }
 
         [Test]
         public void Duplicate_Truth_Entity_Abbreviation_VERIFIES_Duplicate_Truth_Entity_Abbreviations_Are_Detected()
         {
-            List<TraceEntity> truth = new List<TraceEntity>();
-            truth.Add(new TraceEntity("SystemRequirement", "SYS_name", "SYS", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareRequirement", "SWR_name", "SWR", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareSystemTest", "TC_name", "TC", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("UnitTest", "UT_name", "UT", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("Risk", "RSK_name", "RSK", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("Anomaly", "ANOMALY_name", "SYS", TraceEntityType.Truth));
-            mockConfig.TruthEntities.Returns(truth);
-
-            Assert.Throws<Exception>(() => { new TraceabilityAnalysis(mockConfig); });
+            var truth = mockConfig.TruthEntities;
+            var index = truth.FindIndex(entity => entity.ID == "Anomaly");
+            var anomaly = truth[index];
+            var duplicateAbbreviation = truth.Single(entity => entity.ID == "SystemRequirement").Abbreviation;
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
+            truth[index] = new TraceEntity(anomaly.ID, anomaly.Name, duplicateAbbreviation, anomaly.EntityType);
+            var error = Assert.Throws<Exception>(() => new TraceabilityAnalysis(mockConfig));
+            Assert.That(error.Message, Does.StartWith("Detected a duplicate abbreviation or name in Truth.Anomaly."));
+            truth[index] = anomaly;
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
         }
 
         [Test]
@@ -680,15 +680,15 @@ namespace RoboClerk.Tests
         [Test]
         public void One_Missing_Truth_Entity_In_Config_File_VERIFIES_Config_File_Truth_Entity_Presence_Is_Checked()
         {
-            List<TraceEntity> truth = new List<TraceEntity>();
-            truth.Add(new TraceEntity("SystemRequirement", "SYS_name", "SYS", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareRequirement", "SWR_name", "SWR", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("SoftwareSystemTest", "TC_name", "TC", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("UnitTest", "UT_name", "UT", TraceEntityType.Truth));
-            truth.Add(new TraceEntity("Anomaly", "ANOMALY_name", "ANOMALY", TraceEntityType.Truth));
-            mockConfig.TruthEntities.Returns(truth);
+            var truth = mockConfig.TruthEntities;
+            var risk = truth.Single(entity => entity.ID == "Risk");
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
 
-            Assert.Throws<Exception>(() => { new TraceabilityAnalysis(mockConfig); });
+            truth.Remove(risk);
+            var error = Assert.Throws<Exception>(() => new TraceabilityAnalysis(mockConfig));
+            Assert.That(error.Message, Does.StartWith("Not all types of Truth entities were found").And.Contain("Risk"));
+            truth.Add(risk);
+            Assert.DoesNotThrow(() => new TraceabilityAnalysis(mockConfig));
         }
 
         [Test]

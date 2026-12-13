@@ -6,9 +6,8 @@ using RoboClerk.Core.Configuration;
 using RoboClerk.Core.FileProviders;
 using System;
 using System.Collections.Generic;
-using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
-using Tomlyn.Model;
 
 namespace RoboClerk.Tests
 {
@@ -146,28 +145,11 @@ namespace RoboClerk.Tests
     internal class TestSLMSPluginBase
     {
         private SLMSPlugin basePlugin;
-        private IFileSystem fileSystem;
         private IFileProviderPlugin fileProviderPlugin;
         private IConfiguration config;
+        private string configPath;
 
-        private void addTableToTable(TomlTable table, string tableName, string name, bool filter)
-        {
-            TomlTable subTable = new TomlTable();
-            subTable["name"] = name;
-            subTable["filter"] = filter;
-            table[tableName] = subTable;
-        }
-
-        [SetUp]
-        public void TestSetup()
-        {
-            fileSystem = Substitute.For<IFileSystem>();
-            fileProviderPlugin = new LocalFileSystemPlugin(fileSystem);
-            basePlugin = new SLMSPlugin(fileProviderPlugin);
-
-            config = Substitute.For<IConfiguration>();
-
-            string testpluginconfig = @"
+        private const string ValidConfig = @"
 Ignore = [ ""Rejected"", ""Dejected"" ]
 
 [SystemRequirement]
@@ -212,23 +194,38 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
 	ReleaseRegion = [""EU"",""US""]
 ";
 
-            fileSystem.File.ReadAllText(Arg.Any<string>()).Returns(testpluginconfig);
-            fileSystem.File.Exists(Arg.Any<string>()).Returns(true);
+        [SetUp]
+        public void TestSetup()
+        {
+            var fileSystem = new MockFileSystem();
+            config = Substitute.For<IConfiguration>();
             config.PluginConfigDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp"));
-            fileProviderPlugin.Combine(Arg.Any<string>(), Arg.Any<string>()).Returns("C:\\temp\\testplugin.toml");
+            configPath = fileSystem.Path.Combine(config.PluginConfigDir, "testplugin.toml");
+            fileSystem.AddFile(configPath, new MockFileData(ValidConfig));
+            fileProviderPlugin = new LocalFileSystemPlugin(fileSystem);
+            basePlugin = new SLMSPlugin(fileProviderPlugin);
+        }
+
+        private void AssertConfigurationRejected(string invalidConfig, string expectedDiagnostic)
+        {
+            basePlugin.InitializePlugin(config);
+            fileProviderPlugin.WriteAllText(configPath, invalidConfig);
+            var plugin = new SLMSPlugin(fileProviderPlugin);
+
+            var error = Assert.Throws<Exception>(() => plugin.InitializePlugin(config));
+            Assert.That(error.Message, Does.Contain("The testplugin could not read its configuration"));
+            Assert.That(error.InnerException, Is.Not.Null);
+            Assert.That(error.InnerException.Message, Does.Contain(expectedDiagnostic));
         }
 
         [UnitTestAttribute(
         Identifier = "DDB9A49A-6CE2-4CA7-B892-5BF1183DF72C",
-        Purpose = "A new SLMS Plugin based class is created and initialized with empty config.",
-        PostCondition = "No exception is thrown")]
+        Purpose = "Initialize the SLMS plugin with an empty configuration file",
+        PostCondition = "Initialization reports the missing SystemRequirement configuration")]
         [Test]
         public void CreateSLMSPlugin1()
         {
-            fileSystem.File.ReadAllText(Arg.Any<string>()).Returns("");
-            config = Substitute.For<IConfiguration>();
-            var ex = Assert.Throws<Exception>(() => basePlugin.InitializePlugin(config));
-            Assert.That(ex.Message.Contains("The testplugin could not read its configuration"));
+            AssertConfigurationRejected(string.Empty, "does not contain valid truth item configuration for \"SystemRequirement\"");
         }
 
         [UnitTestAttribute(
@@ -255,81 +252,24 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
 
         [UnitTestAttribute(
         Identifier = "F5E04389-0C72-4935-AFFF-19A5909E0307",
-        Purpose = "A new SLMS Plugin based class is created and initialized with a config in which the SoftwareRequirement table is malformed.",
-        PostCondition = "An exception is thrown")]
+        Purpose = "Initialize the SLMS plugin without the name key in the SoftwareRequirement table",
+        PostCondition = "Initialization reports the missing required name key")]
         [Test]
         public void CreateSLMSPlugin4()
         {
-            string testpluginconfig = @"
-Ignore = [ ""Rejected"", ""Dejected"" ]
-
-[SystemRequirement]
-	name = ""SystemRequirement""
-	filter = true
-
-[SoftwareRequirement]
-	fame = ""SoftwareRequirement""
-	filter = true
-";
-            fileSystem.File.ReadAllText(Arg.Any<string>()).Returns(testpluginconfig);
-            var ex = Assert.Throws<Exception>(() => basePlugin.InitializePlugin(config));
-            Assert.That(ex.Message.Contains("The testplugin could not read its configuration"));
+            var missingName = ValidConfig.Replace("name = \"SoftwareRequirement\"", string.Empty);
+            AssertConfigurationRejected(missingName, "Required key \"name\" missing");
         }
 
         [UnitTestAttribute(
         Identifier = "16D9F3CD-E390-492A-9AFB-A90A35E980CB",
-        Purpose = "A new SLMS Plugin based class is created and initialized with a config in which the IncludedItemFilter contains a non-string.",
-        PostCondition = "An exception is thrown")]
+        Purpose = "Initialize the SLMS plugin with a boolean in the inclusion filter",
+        PostCondition = "Initialization identifies the non-string value in IncludedItemFilter")]
         [Test]
         public void CreateSLMSPlugin5()
         {
-            string testpluginconfig = @"
-Ignore = [ ""Rejected"", ""Dejected"" ]
-
-[SystemRequirement]
-	name = ""SystemRequirement""
-	filter = true
-
-[SoftwareRequirement]
-	name = ""SoftwareRequirement""
-	filter = true
-
-[DocumentationRequirement]
-	name = ""Documentation""
-	filter = true
-
-[DocContent]
-	name = ""DocContent""
-	filter = false
-
-[SoftwareSystemTest]
-	name = ""SoftwareSystemTest""
-	filter = false
-
-[Risk]
-	name = ""Risk""
-	filter = true
-
-[Anomaly]
-	name = ""Bug""
-	filter = false
-
-[SOUP]
-	name = ""SOUP""
-	filter = true
-
-[VersionCustomFields]
-	FieldNames = [""TestVersion""]
-
-[ExcludedItemFilter]
-	TestVersion = [""0.5.0""]
-
-[IncludedItemFilter]
-	ReleaseRegion = [""EU"",true]
-";
-            fileSystem.File.ReadAllText(Arg.Any<string>()).Returns(testpluginconfig);
-            var ex = Assert.Throws<Exception>(() => basePlugin.InitializePlugin(config));
-            Assert.That(ex.Message.Contains("The testplugin could not read its configuration"));
+            var invalidFilter = ValidConfig.Replace("\"US\"", "true");
+            AssertConfigurationRejected(invalidFilter, "IncludedItemFilter list value not a string");
         }
 
         [UnitTestAttribute(
@@ -393,7 +333,7 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
         }
 
         [UnitTestAttribute(
-        Identifier = "ND5S2582-AD77-43D2-B250-A37EF1B03563",
+        Identifier = "E8DA3707-9443-4F65-B065-BAFF313FE6F4",
         Purpose = "All test items can be retrieved, including the eliminated ones.",
         PostCondition = "The expected items are returned.")]
         [Test]
@@ -521,7 +461,7 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
 
         [Test]
         [UnitTestAttribute(
-        Identifier = "G5196E7A-B237-836C-E420-AF6171CE935B",
+        Identifier = "1B91119F-B558-4425-B546-0C701019A2F9",
         Purpose = "Test that EscapeNonTablePipes correctly handles input without any pipes",
         PostCondition = "Input without pipe characters is returned unchanged")]
         public void TestEscapeNonTablePipes_NoPipes()
@@ -540,7 +480,7 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
 
         [Test]
         [UnitTestAttribute(
-        Identifier = "H62A7F8B-C348-947D-F531-B0728EDF0468",
+        Identifier = "96110053-CC48-4D57-BFEB-B9E56F9F333F",
         Purpose = "Test that EscapeNonTablePipes handles empty input correctly",
         PostCondition = "Empty string is returned unchanged")]
         public void TestEscapeNonTablePipes_EmptyInput()
@@ -560,7 +500,7 @@ Ignore = [ ""Rejected"", ""Dejected"" ]
 
         [Test]
         [UnitTestAttribute(
-        Identifier = "I73B809C-D459-A58E-0642-C183A0F15579",
+        Identifier = "D5F88891-3636-49F4-A347-956706797EF6",
         Purpose = "Test that ScrubItemContents properly escapes pipe characters in all item collections except DocContent items.",
         PostCondition = "Pipe characters in all item string properties are escaped.")]
         public void TestScrubItemContents_ProcessesAllItemCollections()

@@ -2,6 +2,8 @@ using NUnit.Framework;
 using NUnit.Framework.Legacy;
 using RoboClerk.Redmine;
 using System;
+using System.Linq;
+using System.Xml.Linq;
 
 namespace RoboClerk.Tests
 {
@@ -99,26 +101,28 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "D4E5F6A7-B8C9-0123-4567-89ABCDEF015",
+            Identifier = "56A69C00-7994-468B-BA43-6F22C5A2D4F4",
             Purpose = "Verify that the converter correctly handles RoboClerk tags with textile formatting",
             PostCondition = "RoboClerk tags are preserved while textile formatting is converted")]
         [Test]
         public void TestRoboClerkTagsWithTextileFormatting()
         {
-            // Arrange
-            string textile = "h1. Heading\n\nSome **bold** text with @@inline tag@@ and *italic* text.\n\n@@@\nBlock tag with **bold** and *italic*\n@@@";
+            const string block = "@@@\nBlock tag with *bold* and _italic_\n@@@";
+            const string textile = "h1. Heading\n\nSome *bold* text with @@inline tag@@ and _italic_ text.\n\n" + block;
 
-            // Act
-            string result = converter.Convert(textile);
+            var html = ConvertFragment(textile);
 
-            // Assert
-            // Check that RoboClerk tags are preserved
-            ClassicAssert.IsTrue(result.Contains("@@inline tag@@"));
-            ClassicAssert.IsTrue(result.Contains("@@@\nBlock tag with **bold** and *italic*\n@@@"));
+            Assert.That(html.Elements().Select(FormatElement),
+                Is.EqualTo(new[]
+                {
+                    "<h1>Heading</h1>",
+                    "<p>Some <strong>bold</strong> text with @@inline tag@@ and <em>italic</em> text.</p>",
+                    $"<p>{block}</p>"
+                }));
         }
 
         [UnitTestAttribute(
-            Identifier = "E5F6A7B8-C9D0-1234-5678-9ABCDEF016",
+            Identifier = "5108B522-E67D-4E81-8ACD-253FCC62429F",
             Purpose = "Verify that the converter correctly handles empty RoboClerk tags",
             PostCondition = "Empty RoboClerk tags are preserved unchanged")]
         [Test]
@@ -136,39 +140,44 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "F6A7B8C9-D0E1-2345-6789-ABCDEF017",
-            Purpose = "Verify that the converter correctly handles RoboClerk tags in complex scenarios",
-            PostCondition = "RoboClerk tags are preserved in complex conversion scenarios")]
+            Identifier = "C3F3ECFC-D700-4857-B9B0-A5E8302CCC26",
+            Purpose = "Convert a Textile list, code block and table containing the same RoboClerk tag",
+            PostCondition = "Each tag appears once in its original list item, code block or table cell")]
         [Test]
         public void TestRoboClerkTagsInComplexScenarios()
         {
-            // Arrange
             string textile = "h1. Main Heading\n\n* List item with @@tag@@\n* Another item\n\n<pre>Code with @@tag@@</pre>\n\n|_. Header|_. Content|\n|@@tag@@|Normal content|";
 
-            // Act
-            string result = converter.Convert(textile);
+            var html = ConvertFragment(textile);
 
-            // Assert
-            // Check that RoboClerk tags are preserved
-            ClassicAssert.IsTrue(result.Contains("@@tag@@"));
+            Assert.That(html.Elements().Select(element => element.Name.LocalName),
+                Is.EqualTo(new[] { "h1", "ul", "pre", "table" }));
+            Assert.That(html.Element("h1").Value, Is.EqualTo("Main Heading"));
+            Assert.That(html.Element("ul").Elements("li").Select(item => item.Value),
+                Is.EqualTo(new[] { "List item with @@tag@@", "Another item" }));
+            Assert.That(html.Element("pre").Value, Is.EqualTo("Code with @@tag@@"));
+            Assert.That(html.Element("table").Descendants("td").Select(cell => cell.Value),
+                Is.EqualTo(new[] { "@@tag@@", "Normal content" }));
+            Assert.That(html.Value.Split("@@tag@@").Length - 1, Is.EqualTo(3));
         }
 
         [UnitTestAttribute(
-            Identifier = "G7B8C9D0-E1F2-3456-789A-BCDEF018",
+            Identifier = "EB577702-7A9F-4999-82CD-C210D6B6A35B",
             Purpose = "Verify that the converter correctly converts basic textile formatting",
             PostCondition = "Basic textile formatting is converted to HTML")]
         [Test]
         public void TestBasicTextileFormatting()
         {
-            // Arrange
-            string textile = "h1. Heading\n\n**Bold text** and *italic text*.";
+            var html = ConvertFragment("h1. Heading\n\n*Bold text* and _italic text_.");
 
-            // Act
-            string result = converter.Convert(textile);
-
-            // Assert
-            // The Textile formatter should convert this to HTML
-            ClassicAssert.IsTrue(result.Contains("<h1>") || result.Contains("Heading"));
+            Assert.That(html.Elements().Select(FormatElement),
+                Is.EqualTo(new[] { "<h1>Heading</h1>", "<p><strong>Bold text</strong> and <em>italic text</em>.</p>" }));
         }
+
+        private XElement ConvertFragment(string textile) =>
+            XElement.Parse($"<root>{converter.Convert(textile)}</root>");
+
+        private static string FormatElement(XElement element) =>
+            element.ToString(SaveOptions.DisableFormatting).ReplaceLineEndings("\n");
     }
 } 

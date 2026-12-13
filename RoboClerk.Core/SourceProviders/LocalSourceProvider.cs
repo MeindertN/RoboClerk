@@ -14,7 +14,7 @@ namespace RoboClerk.SourceProviders
         private readonly string directoryPath;
         private readonly string projectRoot;
         private readonly IFileProviderPlugin fileProvider;
-        private string resolvedPath = string.Empty;
+        private string? resolvedPath;
         private bool disposed;
 
         /// <summary>
@@ -45,16 +45,17 @@ namespace RoboClerk.SourceProviders
             if (disposed)
                 throw new ObjectDisposedException(nameof(LocalSourceProvider));
 
-            // Resolve the path by substituting placeholders
-            resolvedPath = ResolvePath(directoryPath);
+            // A failed retry must invalidate the previously prepared path.
+            resolvedPath = null;
+            var candidatePath = ResolvePath(directoryPath);
 
-            // Verify the directory exists
-            if (!fileProvider.DirectoryExists(resolvedPath))
+            if (!fileProvider.DirectoryExists(candidatePath))
             {
                 throw new System.IO.DirectoryNotFoundException(
-                    $"Source directory not found: {resolvedPath}");
+                    $"Source directory not found: {candidatePath}");
             }
 
+            resolvedPath = candidatePath;
             logger.Debug($"Local source prepared: {resolvedPath}");
             return Task.FromResult(resolvedPath);
         }
@@ -62,7 +63,7 @@ namespace RoboClerk.SourceProviders
         /// <inheritdoc />
         public string GetScanPath()
         {
-            if (!IsPrepared)
+            if (string.IsNullOrEmpty(resolvedPath))
                 throw new InvalidOperationException("Source has not been prepared. Call PrepareSourceAsync first.");
 
             return resolvedPath;

@@ -73,7 +73,7 @@ namespace RoboClerk
             {
                 logger.Error($"Error reading configuration file for Unit Test FN plugin: {e.Message}");
                 logger.Error(e);
-                throw new Exception("The Unit Test FN plugin could not read its configuration. Aborting...");
+                throw new Exception("The Unit Test FN plugin could not read its configuration. Aborting...", e);
             }
         }
 

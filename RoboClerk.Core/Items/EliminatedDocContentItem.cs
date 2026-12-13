@@ -1,4 +1,6 @@
-﻿namespace RoboClerk
+﻿using System.Text.Json.Serialization;
+
+namespace RoboClerk
 {
     public class EliminatedDocContentItem : EliminatedLinkedItem
     {
@@ -14,6 +16,7 @@
             DocContent = originalItem.DocContent;
         }
 
+        [JsonInclude]
         public string DocContent { get; private set; } = string.Empty;
     }
 }

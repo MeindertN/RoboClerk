@@ -1,4 +1,6 @@
-﻿namespace RoboClerk
+﻿using System.Text.Json.Serialization;
+
+namespace RoboClerk
 {
     public class EliminatedRequirementItem : EliminatedLinkedItem
     {
@@ -18,9 +20,16 @@
             RequirementAssignee = originalItem.RequirementAssignee;
         }
 
+        [JsonInclude]
         public RequirementType RequirementType { get; private set; }
+
+        [JsonInclude]
         public string RequirementState { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string RequirementDescription { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string RequirementAssignee { get; private set; } = string.Empty;
     }
 }

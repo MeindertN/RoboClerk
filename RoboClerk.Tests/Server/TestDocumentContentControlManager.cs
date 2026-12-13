@@ -2,9 +2,8 @@ using NUnit.Framework;
 using NSubstitute;
 using RoboClerk.Server.Models;
 using RoboClerk.Core.Configuration;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace RoboClerk.Tests.Server
 {
@@ -123,7 +122,7 @@ namespace RoboClerk.Tests.Server
         [UnitTestAttribute(
             Identifier = "53F639C4-00A9-44EF-A2D0-075DA4FB34A9",
             Purpose = "GetVirtualTagsForDocument returns all tags for a specific document",
-            PostCondition = "List of virtual tags for the document is returned")]
+            PostCondition = "Each document returns exactly its own content control IDs without duplicates")]
         [Test]
         public void GetVirtualTagsForDocument_ReturnsTagsForDocument()
         {
@@ -137,8 +136,8 @@ namespace RoboClerk.Tests.Server
             var doc2Tags = manager.GetVirtualTagsForDocument("doc2");
 
             // Assert
-            Assert.That(doc1Tags.Count, Is.EqualTo(2));
-            Assert.That(doc2Tags.Count, Is.EqualTo(1));
+            Assert.That(doc1Tags.Select(tag => tag.ContentControlId), Is.EquivalentTo(new[] { "cc1", "cc2" }));
+            Assert.That(doc2Tags.Select(tag => tag.ContentControlId), Is.EquivalentTo(new[] { "cc3" }));
         }
 
         [UnitTestAttribute(
@@ -176,8 +175,8 @@ namespace RoboClerk.Tests.Server
 
             // Assert
             Assert.That(clearedCount, Is.EqualTo(2));
-            Assert.That(manager.GetVirtualTagsForDocument("doc1").Count, Is.EqualTo(0));
-            Assert.That(manager.GetVirtualTagsForDocument("doc2").Count, Is.EqualTo(1));
+            Assert.That(manager.GetVirtualTagsForDocument("doc1"), Is.Empty);
+            Assert.That(manager.GetVirtualTagsForDocument("doc2").Single().ContentControlId, Is.EqualTo("cc3"));
         }
 
         [UnitTestAttribute(
@@ -276,29 +275,25 @@ namespace RoboClerk.Tests.Server
 
         [UnitTestAttribute(
             Identifier = "7D569B36-97B5-464E-AB46-2EAF88615D1E",
-            Purpose = "Thread safety test for concurrent GetOrCreateContentControl calls",
-            PostCondition = "No race conditions or duplicate tags created")]
+            Purpose = "Release 100 callers together to request the same control in one document",
+            PostCondition = "Every caller receives the single instance stored for the requested content control ID")]
         [Test]
-        public void GetOrCreateContentControl_ConcurrentAccess_ThreadSafe()
+        public async Task GetOrCreateContentControl_ConcurrentAccess_ThreadSafe()
         {
-            // Arrange
-            string documentId = "doc1";
-            string contentControlId = "cc1";
-            string roboclerkTag = "SLMS:SoftwareRequirement()";
-            var tasks = new List<Task<VirtualDocxTag>>();
-
-            // Act - Create multiple concurrent requests for the same tag
-            for (int i = 0; i < 100; i++)
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requests = Enumerable.Range(0, 100).Select(async _ =>
             {
-                tasks.Add(Task.Run(() => manager.GetOrCreateContentControl(documentId, contentControlId, roboclerkTag, mockConfiguration)));
-            }
+                await start.Task.ConfigureAwait(false);
+                return manager.GetOrCreateContentControl("doc1", "cc1", "SLMS:SoftwareRequirement()", mockConfiguration);
+            }).ToArray();
 
-            Task.WaitAll(tasks.ToArray());
+            // Every request has reached the same await point before any can enter the manager.
+            start.SetResult();
+            var results = await Task.WhenAll(requests);
 
-            // Assert - All should return the same tag instance
-            var results = tasks.Select(t => t.Result).ToList();
-            var firstTag = results[0];
-            Assert.That(results.All(t => ReferenceEquals(t, firstTag)), Is.True);
+            var stored = manager.GetVirtualTagsForDocument("doc1").Single();
+            Assert.That(stored.ContentControlId, Is.EqualTo("cc1"));
+            Assert.That(results, Is.All.SameAs(stored));
             Assert.That(manager.GetTotalVirtualTagCount(), Is.EqualTo(1));
         }
 
@@ -318,7 +313,8 @@ namespace RoboClerk.Tests.Server
             tags.Clear();
 
             // Assert - Internal state should not be affected
-            Assert.That(manager.GetVirtualTagsForDocument("doc1").Count, Is.EqualTo(2));
+            var stored = manager.GetVirtualTagsForDocument("doc1");
+            Assert.That(stored.Select(tag => tag.ContentControlId), Is.EquivalentTo(new[] { "cc1", "cc2" }));
         }
     }
 }

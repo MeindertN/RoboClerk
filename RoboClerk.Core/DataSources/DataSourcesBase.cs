@@ -323,8 +323,11 @@ namespace RoboClerk
                 EliminatedSystemRequirements = GetAllEliminatedSystemRequirements(),
                 EliminatedSoftwareRequirements = GetAllEliminatedSoftwareRequirements(),
                 EliminatedDocumentationRequirements = GetAllEliminatedDocumentationRequirements(),
+                EliminatedDocContents = GetAllEliminatedDocContents(),
                 EliminatedSoftwareSystemTests = GetAllEliminatedSoftwareSystemTests(),
-                EliminatedRisks = GetAllEliminatedRisks()
+                EliminatedRisks = GetAllEliminatedRisks(),
+                EliminatedSOUPs = GetAllEliminatedSOUP(),
+                EliminatedAnomalies = GetAllEliminatedAnomalies()
             };
 
             var options = new JsonSerializerOptions { WriteIndented = true };

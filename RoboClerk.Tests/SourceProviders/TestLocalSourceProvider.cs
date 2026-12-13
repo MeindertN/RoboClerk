@@ -3,7 +3,7 @@ using NSubstitute;
 using RoboClerk.SourceProviders;
 using RoboClerk.Core.FileProviders;
 using System;
-using System.Threading;
+using System.IO.Abstractions.TestingHelpers;
 using System.Threading.Tasks;
 
 namespace RoboClerk.Tests
@@ -22,45 +22,70 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
             Identifier = "a1234567-89ab-cdef-0123-456789abcdef",
-            Purpose = "Verify LocalSourceProvider prepares source successfully when directory exists",
-            PostCondition = "Returns the resolved path")]
+            Purpose = "Prepare an existing local directory whose path contains a current-directory segment",
+            PostCondition = "Preparation and GetScanPath both return the normalized absolute directory path")]
         [Test]
         public async Task PrepareSourceAsync_DirectoryExists_ReturnsResolvedPath()
         {
-            // Arrange
-            var directoryPath = "/project/src";
-            var projectRoot = "/project";
-            mockFileProvider.DirectoryExists(Arg.Any<string>()).Returns(true);
-            mockFileProvider.GetFullPath(Arg.Any<string>()).Returns(x => x.Arg<string>());
+            var fileSystem = new MockFileSystem();
+            var directoryPath = TestingHelpers.ConvertFilePath(@"C:\project\.\src");
+            var expectedPath = TestingHelpers.ConvertFilePath(@"C:\project\src");
+            fileSystem.AddDirectory(expectedPath);
+            using var provider = new LocalSourceProvider(directoryPath, string.Empty, new LocalFileSystemPlugin(fileSystem));
 
-            var provider = new LocalSourceProvider(directoryPath, projectRoot, mockFileProvider);
-
-            // Act
             var result = await provider.PrepareSourceAsync();
 
-            // Assert
-            Assert.That(result, Is.Not.Empty);
+            Assert.That(result, Is.EqualTo(expectedPath));
             Assert.That(provider.IsPrepared, Is.True);
+            Assert.That(provider.GetScanPath(), Is.EqualTo(expectedPath));
         }
 
         [UnitTestAttribute(
             Identifier = "b2345678-9abc-def0-1234-56789abcdef0",
-            Purpose = "Verify LocalSourceProvider throws when directory does not exist",
-            PostCondition = "DirectoryNotFoundException is thrown")]
+            Purpose = "Prepare a missing local source and retry after creating the directory",
+            PostCondition = "DirectoryNotFoundException leaves the source unavailable until a successful retry exposes the resolved path")]
         [Test]
-        public void PrepareSourceAsync_DirectoryNotExists_ThrowsDirectoryNotFoundException()
+        public async Task PrepareSourceAsync_DirectoryNotExists_ThrowsDirectoryNotFoundException()
         {
-            // Arrange
-            var directoryPath = "/project/nonexistent";
-            var projectRoot = "/project";
-            mockFileProvider.DirectoryExists(Arg.Any<string>()).Returns(false);
-            mockFileProvider.GetFullPath(Arg.Any<string>()).Returns(x => x.Arg<string>());
+            var fileSystem = new MockFileSystem();
+            var projectRoot = TestingHelpers.ConvertFilePath(@"C:\project\");
+            var expectedPath = fileSystem.Path.Combine(projectRoot, "src");
+            using var provider = new LocalSourceProvider("{PROJECTROOT}src", projectRoot, new LocalFileSystemPlugin(fileSystem));
 
-            var provider = new LocalSourceProvider(directoryPath, projectRoot, mockFileProvider);
+            var error = await Assert.ThrowsAsync<System.IO.DirectoryNotFoundException>(() => provider.PrepareSourceAsync());
+            Assert.That(error.Message, Does.Contain(expectedPath));
+            Assert.That(provider.IsPrepared, Is.False);
+            Assert.Throws<InvalidOperationException>(() => provider.GetScanPath());
+            Assert.That(provider.SourceIdentifier, Is.EqualTo("local:{PROJECTROOT}src"));
 
-            // Act & Assert
-            Assert.ThrowsAsync<System.IO.DirectoryNotFoundException>(async () => 
-                await provider.PrepareSourceAsync());
+            fileSystem.AddDirectory(expectedPath);
+            var result = await provider.PrepareSourceAsync();
+
+            Assert.That(result, Is.EqualTo(expectedPath));
+            Assert.That(provider.IsPrepared, Is.True);
+            Assert.That(provider.GetScanPath(), Is.EqualTo(expectedPath));
+            Assert.That(provider.SourceIdentifier, Is.EqualTo($"local:{expectedPath}"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "09498a8d-10c0-4f51-bb6d-716433463e07",
+            Purpose = "Prepare a local source again after its directory has been removed",
+            PostCondition = "The failed preparation clears readiness and prevents access to the previous scan path")]
+        [Test]
+        public async Task PrepareSourceAsync_DirectoryRemovedAfterSuccess_InvalidatesScanPath()
+        {
+            var fileSystem = new MockFileSystem();
+            var path = TestingHelpers.ConvertFilePath(@"C:\project\src");
+            fileSystem.AddDirectory(path);
+            using var provider = new LocalSourceProvider(path, string.Empty, new LocalFileSystemPlugin(fileSystem));
+            await provider.PrepareSourceAsync();
+            Assert.That(provider.GetScanPath(), Is.EqualTo(path));
+
+            fileSystem.Directory.Delete(path);
+
+            await Assert.ThrowsAsync<System.IO.DirectoryNotFoundException>(() => provider.PrepareSourceAsync());
+            Assert.That(provider.IsPrepared, Is.False);
+            Assert.Throws<InvalidOperationException>(() => provider.GetScanPath());
         }
 
         [UnitTestAttribute(
@@ -130,24 +155,21 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
             Identifier = "a7890123-ef01-2345-6789-abcdef012345",
-            Purpose = "Verify SourceIdentifier contains local prefix and path",
-            PostCondition = "SourceIdentifier starts with 'local:' and contains the path")]
+            Purpose = "Prepare a local source identified by a project-relative path",
+            PostCondition = "SourceIdentifier replaces the project root placeholder with the full normalized path after preparation")]
         [Test]
         public async Task SourceIdentifier_AfterPrepare_ContainsLocalPrefix()
         {
-            // Arrange
-            var directoryPath = "/project/src";
-            mockFileProvider.DirectoryExists(Arg.Any<string>()).Returns(true);
-            mockFileProvider.GetFullPath(Arg.Any<string>()).Returns(directoryPath);
+            var fileSystem = new MockFileSystem();
+            var projectRoot = TestingHelpers.ConvertFilePath(@"C:\project\");
+            var expectedPath = fileSystem.Path.Combine(projectRoot, "src", "tests");
+            fileSystem.AddDirectory(expectedPath);
+            using var provider = new LocalSourceProvider("{PROJECTROOT}src/tests", projectRoot, new LocalFileSystemPlugin(fileSystem));
+            Assert.That(provider.SourceIdentifier, Is.EqualTo("local:{PROJECTROOT}src/tests"));
 
-            var provider = new LocalSourceProvider(directoryPath, "/project", mockFileProvider);
             await provider.PrepareSourceAsync();
 
-            // Act
-            var identifier = provider.SourceIdentifier;
-
-            // Assert
-            Assert.That(identifier, Does.StartWith("local:"));
+            Assert.That(provider.SourceIdentifier, Is.EqualTo($"local:{expectedPath}"));
         }
 
         [UnitTestAttribute(

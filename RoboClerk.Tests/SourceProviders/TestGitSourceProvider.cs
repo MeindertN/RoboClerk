@@ -211,29 +211,29 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "c5678901-4567-89ab-cdef-234567890123",
             Purpose = "Verify PrepareSourceAsync returns cached result on subsequent calls",
-            PostCondition = "Clone is only called once")]
+            PostCondition = "Both calls return the same source subdirectory and only one clone is performed")]
         [Test]
         public async Task PrepareSourceAsync_CalledTwice_OnlyClonesOnce()
         {
-            // Arrange
             var config = new GitSourceConfiguration
             {
-                RepositoryUrl = "https://github.com/user/repo.git"
+                RepositoryUrl = "https://github.com/user/repo.git",
+                SourcePath = "src"
             };
-            
-            var tempDir = "/tmp/git_repo_123";
+            var tempDir = TestingHelpers.ConvertFilePath(@"C:\temp\git_repo_123");
+            var expectedScanPath = TestingHelpers.ConvertFilePath(@"C:\temp\git_repo_123\src");
             mockTempManager.CreateTempDirectory(Arg.Any<string>()).Returns(tempDir);
             mockCloneService.CloneRepositoryAsync(Arg.Any<GitSourceConfiguration>(), tempDir, Arg.Any<CancellationToken>())
-                .Returns(tempDir);
-            mockFileProvider.DirectoryExists(tempDir).Returns(true);
+                .Returns(expectedScanPath);
+            mockFileProvider.DirectoryExists(expectedScanPath).Returns(true);
+            using var provider = new GitSourceProvider(config, mockCloneService, mockTempManager, mockFileProvider);
 
-            var provider = new GitSourceProvider(config, mockCloneService, mockTempManager, mockFileProvider);
+            var first = await provider.PrepareSourceAsync();
+            var second = await provider.PrepareSourceAsync();
 
-            // Act
-            await provider.PrepareSourceAsync();
-            await provider.PrepareSourceAsync(); // Call again
-
-            // Assert
+            Assert.That(first, Is.EqualTo(expectedScanPath));
+            Assert.That(second, Is.EqualTo(expectedScanPath));
+            Assert.That(provider.GetScanPath(), Is.EqualTo(expectedScanPath));
             await mockCloneService.Received(1).CloneRepositoryAsync(Arg.Any<GitSourceConfiguration>(), tempDir, Arg.Any<CancellationToken>());
         }
 

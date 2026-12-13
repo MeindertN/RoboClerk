@@ -5,6 +5,7 @@ using Tomlyn.Model;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Graph;
 using Microsoft.Graph.Models;
+using Microsoft.Kiota.Abstractions;
 using Azure.Identity;
 using System.IO.Abstractions;
 using Microsoft.Graph.Drives.Item.Items.Item.CreateUploadSession;
@@ -31,6 +32,12 @@ namespace RoboClerk.SharePointFileProvider
             fileSystem = localFileSystem;
             name = "SharePointFileProviderPlugin";
             description = "Provides access to SharePoint Online document libraries using Microsoft Graph SDK.";
+        }
+
+        internal SharePointFileProviderPlugin(IFileProviderPlugin localFileSystem, GraphServiceClient client)
+            : this(localFileSystem)
+        {
+            graphClient = client;
         }
 
         /// <summary>
@@ -570,47 +577,51 @@ namespace RoboClerk.SharePointFileProvider
 
         public async Task UploadFileAsync(string path, byte[] content)
         {
-            var normalizedPath = path.TrimStart('/').TrimEnd('/'); // MUST include a file name, e.g. "FolderA/FolderB/file.txt"
+            using var stream = new MemoryStream(content);
+            await UploadFileAsync(path, stream, overwrite: true).ConfigureAwait(false);
+        }
 
+        private async Task UploadFileAsync(string path, Stream stream, bool overwrite)
+        {
+            var normalizedPath = path.Trim('/');
             try
             {
-                using var stream = new MemoryStream(content);
-
-                if (content.Length < 4 * 1024 * 1024)
+                var item = Client.Drives[driveId].Root.ItemWithPath(normalizedPath);
+                if (stream.Length < 4 * 1024 * 1024)
                 {
-                    // PUT /drive/root:/normalizedPath:/content  (binary stream)
-                    await Client
-                        .Drives[driveId]
-                        .Root
-                        .ItemWithPath(normalizedPath)
-                        .Content
-                        .PutAsync(stream);   
+                    var upload = item.Content;
+                    if (!overwrite)
+                    {
+                        // Graph takes the conflict policy in the URL for a single PUT.
+                        var url = upload.ToPutRequestInformation(stream).URI.AbsoluteUri;
+                        upload = upload.WithUrl($"{url}?@microsoft.graph.conflictBehavior=fail");
+                    }
+                    if (await upload.PutAsync(stream).ConfigureAwait(false) == null)
+                        throw new IOException($"SharePoint did not confirm the upload of '{path}'.");
                 }
                 else
                 {
-                    // >4MB: upload session + chunks
-                    var uploadSession = await Client
-                        .Drives[driveId]
-                        .Root
-                        .ItemWithPath(normalizedPath)
-                        .CreateUploadSession
-                        .PostAsync(new CreateUploadSessionPostRequestBody
+                    var uploadSession = await item.CreateUploadSession.PostAsync(new CreateUploadSessionPostRequestBody
+                    {
+                        Item = new DriveItemUploadableProperties
                         {
-                            Item = new DriveItemUploadableProperties
+                            AdditionalData = new Dictionary<string, object>
                             {
-                                // Optional: pick how to handle name collisions
-                                AdditionalData = new Dictionary<string, object>
-                                {
-                            { "@microsoft.graph.conflictBehavior", "replace" }  // or "rename", "fail"
-                                }
+                                ["@microsoft.graph.conflictBehavior"] = overwrite ? "replace" : "fail"
                             }
-                        });
+                        }
+                    }).ConfigureAwait(false);
 
-                    using var largeStream = new MemoryStream(content);
-                    var maxChunkSize = 320 * 1024; // 320KB
-                    var task = new LargeFileUploadTask<DriveItem>(uploadSession, largeStream, maxChunkSize, Client.RequestAdapter);
-                    await task.UploadAsync();
+                    const int maxChunkSize = 320 * 1024;
+                    var task = new LargeFileUploadTask<DriveItem>(uploadSession, stream, maxChunkSize, Client.RequestAdapter);
+                    var result = await task.UploadAsync().ConfigureAwait(false);
+                    if (!result.UploadSucceeded)
+                        throw new IOException($"SharePoint did not confirm the upload of '{path}'.");
                 }
+            }
+            catch (ApiException ex) when (!overwrite && ex.ResponseStatusCode is 409 or 412)
+            {
+                throw new IOException($"Destination file already exists: {GetPathPrefix()}{path}", ex);
             }
             catch (ServiceException ex)
             {
@@ -683,21 +694,22 @@ namespace RoboClerk.SharePointFileProvider
 
             protected override void Dispose(bool disposing)
             {
-                if (!disposed && disposing)
+                if (disposed)
+                    return;
+
+                disposed = true;
+                try
                 {
-                    try
+                    if (disposing)
                     {
-                        var content = ToArray();
-                        provider.UploadFileAsync(path, content).Wait();
-                    }
-                    catch (Exception ex)
-                    {
-                        NLog.LogManager.GetCurrentClassLogger().Error($"Failed to upload file during stream disposal: {path}", ex);
+                        Position = 0;
+                        provider.UploadFileAsync(path, this, overwrite: mode != FileMode.CreateNew).GetAwaiter().GetResult();
                     }
                 }
-                
-                disposed = true;
-                base.Dispose(disposing);
+                finally
+                {
+                    base.Dispose(disposing);
+                }
             }
         }
 

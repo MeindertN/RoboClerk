@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace RoboClerk
 {
@@ -29,9 +30,11 @@ namespace RoboClerk
             set => testCaseDescription = value;
         }
 
+        [JsonInclude]
         public IEnumerable<TestStep> TestCaseSteps
         {
             get => testCaseSteps;
+            private set => testCaseSteps = value?.ToList() ?? [];
         }
 
         public bool TestCaseAutomated

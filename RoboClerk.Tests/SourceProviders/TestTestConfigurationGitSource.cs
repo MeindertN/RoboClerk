@@ -33,7 +33,7 @@ Branch = ""main""
 SourcePath = ""src/tests""
 AuthMethod = ""token""
 CredentialKey = ""GITHUB_TOKEN""
-ShallowClone = true
+ShallowClone = false
 TimeoutSeconds = 600
 ";
             var model = TomlSerializer.Deserialize<TomlTable>(toml)!;
@@ -52,7 +52,7 @@ TimeoutSeconds = 600
             Assert.That(testConfig.GitSource.SourcePath, Is.EqualTo("src/tests"));
             Assert.That(testConfig.GitSource.AuthMethod, Is.EqualTo(GitAuthMethod.Token));
             Assert.That(testConfig.GitSource.CredentialKey, Is.EqualTo("GITHUB_TOKEN"));
-            Assert.That(testConfig.GitSource.ShallowClone, Is.True);
+            Assert.That(testConfig.GitSource.ShallowClone, Is.False);
             Assert.That(testConfig.GitSource.TimeoutSeconds, Is.EqualTo(600));
         }
 

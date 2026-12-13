@@ -26,6 +26,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="RoboClerk.Tests" />
 		<ProjectReference Include="..\RoboClerk\RoboClerk.csproj">
 			<Private>false</Private>
 			<ExcludeAssets>runtime</ExcludeAssets>

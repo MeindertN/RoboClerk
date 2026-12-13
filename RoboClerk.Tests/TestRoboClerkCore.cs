@@ -2,18 +2,17 @@
 using NSubstitute;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core.FileProviders;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using NUnit.Framework.Legacy;
-using RoboClerk.AISystem;
-using NLog.Targets;
 using RoboClerk.ContentCreators;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.VisualStudio.TestPlatform.TestHost;
 using RoboClerk.Core;
-using AngleSharp.Text;
 
 namespace RoboClerk.Tests
 {
@@ -21,44 +20,71 @@ namespace RoboClerk.Tests
     [Description("These tests test the RoboClerk Core")]
     internal class TestRoboClerkCore
     {
-
-        private IConfiguration config = null;
-        private IPluginLoader pluginLoader = null;
-        private IDataSources dataSources = null;
-        private ITraceabilityAnalysis traceAnalysis = null;
-        private IFileProviderPlugin fileProviderPlugin = null;
-        private IContentCreatorFactory contentCreatorFactory = null;
+        private IConfiguration config;
+        private IPluginLoader pluginLoader;
+        private IDataSources dataSources;
+        private ITraceabilityAnalysis traceAnalysis;
+        private MockFileSystem fileSystem;
+        private IFileProviderPlugin fileProvider;
+        private IWebResources webResources;
+        private IContentCreatorFactory contentCreatorFactory;
         private ServiceProvider serviceProvider;
-        private IAISystemPlugin ai = null;
 
         [SetUp]
         public void TestSetup()
         {
-            
             config = Substitute.For<IConfiguration>();
             config.OutputFormat.Returns("ASCIIDOC");
+            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
+            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
             dataSources = Substitute.For<IDataSources>();
             traceAnalysis = Substitute.For<ITraceabilityAnalysis>();
-            var fs = Substitute.For<IFileSystem>();
-            fileProviderPlugin = new LocalFileSystemPlugin(fs);
             pluginLoader = Substitute.For<IPluginLoader>();
-            ai = Substitute.For<IAISystemPlugin>();
+            fileSystem = new MockFileSystem();
+            fileProvider = new LocalFileSystemPlugin(fileSystem);
+            webResources = Substitute.For<IWebResources>();
 
-            var serviceCollection = new ServiceCollection();
-            serviceCollection.AddTransient<IFileProviderPlugin>(x => fileProviderPlugin);
-            serviceCollection.AddTransient<IFileSystem>(x => fs);
-            serviceCollection.AddSingleton<IConfiguration>(x => config );
-            serviceCollection.AddSingleton<ITraceabilityAnalysis>(x => traceAnalysis);
-            serviceCollection.AddSingleton<IDataSources>(x => dataSources);
-            serviceCollection.AddTransient<IWebResources>(x => Substitute.For<IWebResources>());
-            serviceCollection.AddContentCreators();
-            serviceProvider = serviceCollection.BuildServiceProvider();
+            var services = new ServiceCollection();
+            services.AddSingleton(fileProvider);
+            services.AddSingleton<IFileSystem>(fileSystem);
+            services.AddSingleton(config);
+            services.AddSingleton(traceAnalysis);
+            services.AddSingleton(dataSources);
+            services.AddSingleton(webResources);
+            services.AddContentCreators();
+            serviceProvider = services.BuildServiceProvider();
             contentCreatorFactory = serviceProvider.GetRequiredService<IContentCreatorFactory>();
-            ItemTemplateFactory.ClearCache();  //important so we don't share pre-compiled templates between tests
+            ItemTemplateFactory.ClearCache();
         }
 
         [TearDown]
         public void TearDown() => serviceProvider.Dispose();
+
+        private DocumentConfig ConfigureTemplate(string text)
+        {
+            var path = TestingHelpers.ConvertFilePath(@"c:\in\template.adoc");
+            fileSystem.AddFile(path, new MockFileData(text));
+            fileSystem.AddDirectory(config.OutputDir);
+            var document = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "ABR", path);
+            config.Documents.Returns(new List<DocumentConfig> { document });
+            return document;
+        }
+
+        private RoboClerkTextCore CreateCore()
+        {
+            return new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
+        }
+
+        private string GenerateDocument()
+        {
+            var core = CreateCore();
+            core.GenerateDocs();
+            core.SaveDocumentsToDisk();
+
+            var output = TestingHelpers.ConvertFilePath(@"c:\out\template.adoc");
+            Assert.That(fileSystem.File.Exists(output), Is.True);
+            return fileSystem.File.ReadAllText(output);
+        }
 
         [UnitTestAttribute(
         Identifier = "9B6BDA21-1C7D-4EE8-8EC6-11838377294A",
@@ -67,7 +93,7 @@ namespace RoboClerk.Tests
         [Test]
         public void CreateRoboClerkCore()
         {
-            var core = new RoboClerkTextCore(config,dataSources,traceAnalysis,fileProviderPlugin,pluginLoader,null);
+            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, null);
         }
 
         [UnitTestAttribute(
@@ -77,18 +103,12 @@ namespace RoboClerk.Tests
         [Test]
         public void CheckMediaDirectory()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\illustration.jpeg"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\subdir\image.gif"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\.gitignore"), new MockFileData("This is a gitignore file") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\media\junk.jpeg"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\illustration.jpeg"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\subdir\image.gif"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\.gitignore"), new MockFileData("This is a gitignore file"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\out\media\junk.jpeg"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }));
             config.Documents.Returns(new List<DocumentConfig>());
-            
+
             var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, null);
             core.GenerateDocs();
             ClassicAssert.IsFalse(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\media\junk.jpeg")));
@@ -107,16 +127,10 @@ namespace RoboClerk.Tests
         [Test]
         public void CheckMediaDirectory2()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\illustration.jpeg"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\image.gif"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\media\.gitignore"), new MockFileData("This is a gitignore file") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\illustration.jpeg"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\image.gif"), new MockFileData(new byte[] { 0x12, 0x34, 0x56, 0xd2 }));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\temp\media\.gitignore"), new MockFileData("This is a gitignore file"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }));
             config.Documents.Returns(new List<DocumentConfig>());
 
             var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, null);
@@ -137,44 +151,43 @@ namespace RoboClerk.Tests
         [Test]
         public void CheckMediaDirectory3()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }));
             config.Documents.Returns(new List<DocumentConfig>());
 
             var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, null);
             core.GenerateDocs();
             ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin")));
-            ClassicAssert.IsFalse(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\media")));
+            ClassicAssert.IsFalse(fileSystem.Directory.Exists(TestingHelpers.ConvertFilePath(@"c:\out\media")));
         }
 
         [UnitTestAttribute(
             Identifier = "039C8A94-6DA6-4C62-B96E-77040153EB1C",
             Purpose = "RoboClerk processes a document without a template",
-            PostCondition = "No output document is produced")]
+            PostCondition = "Only the data source checkpoint is added and the existing file is unchanged")]
         [Test]
         public void ProcessDocumentWithoutTemplate1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Config:SoftwareName()@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Config:SoftwareName()@@"));
+            fileSystem.AddFile(TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }));
+            DocumentConfig document = new DocumentConfig(
                 "roboclerkID", "documentID", "documentTitle", "ABR", string.Empty);
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            config.Documents.Returns(new List<DocumentConfig>() { document });
+
+            const string checkpoint = "{\"items\":[]}";
+            dataSources.ToJSON().Returns(checkpoint);
+            string[] OutputEntries() => fileSystem.Directory.GetFileSystemEntries(config.OutputDir, "*", System.IO.SearchOption.AllDirectories);
+            var before = OutputEntries();
+            var existingFile = before.Single();
+            var existingBytes = fileSystem.File.ReadAllBytes(existingFile);
+            var checkpointPath = fileSystem.Path.Combine(config.OutputDir, "DataSourceData.json");
 
             var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, null);
             core.GenerateDocs();
             core.SaveDocumentsToDisk();
-            ClassicAssert.IsFalse(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
+
+            Assert.That(OutputEntries(), Is.EquivalentTo(before.Append(checkpointPath)));
+            Assert.That(fileSystem.File.ReadAllBytes(existingFile), Is.EqualTo(existingBytes));
+            Assert.That(fileSystem.File.ReadAllText(checkpointPath), Is.EqualTo(checkpoint));
         }
 
         [UnitTestAttribute(
@@ -184,24 +197,10 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessConfigValueDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Config:SoftwareName()@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("@@Config:SoftwareName()@@");
             dataSources.GetConfigValue("SoftwareName").Returns("testvalue");
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             Assert.That(content, Is.EqualTo("testvalue"));
         }
 
@@ -212,30 +211,16 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessTraceTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Trace:SWR(id=89)@@ @@traCe:SWR(iD=19)@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("@@Trace:SWR(id=89)@@ @@traCe:SWR(iD=19)@@");
             var item = new RequirementItem(RequirementType.SoftwareRequirement);
             item.Link = new Uri("http://localhost/");
             dataSources.GetItem("19").Returns(item);
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             Assert.That(content, Is.EqualTo("(89) (http://localhost/[19])"));
 
             fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), "@@Trace:SWR()@@");
-            core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
+            var core = CreateCore();
             Assert.Throws<TagInvalidException>(() => core.GenerateDocs());
         }
 
@@ -246,23 +231,9 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessCommentTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("remainder\n@@@Comment:general()\nthis is the comment\n@@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("remainder\n@@@Comment:general()\nthis is the comment\n@@@");
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             Assert.That(content, Is.EqualTo("remainder\n"));
         }
 
@@ -273,23 +244,9 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessPostTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@PosT:PageBreak()@@ @@POSt:RemoveParagraph()@@ @@post:Toc()@@ @@post:unknown()@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("@@PosT:PageBreak()@@ @@POSt:RemoveParagraph()@@ @@post:Toc()@@ @@post:unknown()@@");
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             Assert.That(content, Is.EqualTo("~PAGEBREAK ~REMOVEPARAGRAPH ~TOC UNKNOWN POST PROCESSING TAG: unknown"));
         }
 
@@ -300,28 +257,14 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessReferenceTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Ref:roboclerkID()@@ @@Ref:roboclerkID(id=true,title=true,abbr=true,template=true)@@") } , 
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            var document = ConfigureTemplate("@@Ref:roboclerkID()@@ @@Ref:roboclerkID(id=true,title=true,abbr=true,template=true)@@");
             traceAnalysis.GetTraceEntityForID("roboclerkID").Returns(new TraceEntity("roboclerkID","documentTitle","ABR",TraceEntityType.Document));
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
-            Assert.That(content, Is.EqualTo($"{config2.DocumentTitle} {config2.DocumentID} {config2.DocumentTitle} ({config2.DocumentAbbreviation}) {config2.DocumentTemplate}"));
+            var content = GenerateDocument();
+            Assert.That(content, Is.EqualTo($"{document.DocumentTitle} {document.DocumentID} {document.DocumentTitle} ({document.DocumentAbbreviation}) {document.DocumentTemplate}"));
 
             fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), "@@Ref:nonexistentID()@@ @@Ref:nonexistentID(abbr=true)@@");
-            core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
+            var core = CreateCore();
             Assert.Throws<TagInvalidException>(() => core.GenerateDocs());
         }
 
@@ -332,28 +275,14 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessReferenceTagDocument2()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Ref:roboclerkID(title=true)@@ @@Ref:roboclerkID(id=true)@@ @@Ref:roboclerkID(title=true)@@ (@@Ref:roboclerkID(abbr=true)@@) @@Ref:roboclerkID(template=true)@@") } ,
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            var document = ConfigureTemplate("@@Ref:roboclerkID(title=true)@@ @@Ref:roboclerkID(id=true)@@ @@Ref:roboclerkID(title=true)@@ (@@Ref:roboclerkID(abbr=true)@@) @@Ref:roboclerkID(template=true)@@");
             traceAnalysis.GetTraceEntityForID("roboclerkID").Returns(new TraceEntity("roboclerkID", "documentTitle", "ABR", TraceEntityType.Document));
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
-            Assert.That(content, Is.EqualTo($"{config2.DocumentTitle} {config2.DocumentID} {config2.DocumentTitle} ({config2.DocumentAbbreviation}) {config2.DocumentTemplate}"));
+            var content = GenerateDocument();
+            Assert.That(content, Is.EqualTo($"{document.DocumentTitle} {document.DocumentID} {document.DocumentTitle} ({document.DocumentAbbreviation}) {document.DocumentTemplate}"));
 
             fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), "@@Ref:roboclerkID()@@ @@Ref:roboclerkID(doesnotexist=true)@@");
-            core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
+            var core = CreateCore();
             Assert.Throws<TagInvalidException>(() => core.GenerateDocs());
         }
 
@@ -364,27 +293,13 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessDocumentTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@Document:Title()@@ @@DocuMent:abbreviAtion()@@ @@Document:identifier()@@ @@Document:template()@@ @@docUment:RoboClerkID()@@") } , 
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("@@Document:Title()@@ @@DocuMent:abbreviAtion()@@ @@Document:identifier()@@ @@Document:template()@@ @@docUment:RoboClerkID()@@");
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             Assert.That(content, Is.EqualTo(@"documentTitle ABR documentID "+ TestingHelpers.ConvertFilePath(@"c:\in\template.adoc") +" roboclerkID"));
 
             fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), "@@document:nonexistentID()@@");
-            core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
+            var core = CreateCore();
             Assert.Throws<Exception>(() => core.GenerateDocs());
         }
 
@@ -395,18 +310,8 @@ namespace RoboClerk.Tests
         [Test]
         public void ProcessSoftwareRequirementTagDocument1()
         {
-            var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), new MockFileData("@@SLMS:SWR(ItemID=14)@@") },
-                { TestingHelpers.ConvertFilePath(@"c:\out\placeholder.bin"), new MockFileData(new byte[] { 0x11, 0x33, 0x55, 0xd1 }) },
-            });
-            var fileProvider = new LocalFileSystemPlugin(fileSystem);
-            config.PluginDirs.Returns(new List<string>() { @"c:\temp" });
-            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\temp\media"));
-            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\out\"));
-            DocumentConfig config2 = new DocumentConfig(
-                "roboclerkID", "documentID", "documentTitle", "ABR", TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"));
-            config.Documents.Returns(new List<DocumentConfig>() { config2 });
+            ConfigureTemplate("@@SLMS:SWR(ItemID=14)@@");
+            config.PluginDirs.Returns(new List<string> { TestingHelpers.ConvertFilePath(@"c:\temp") });
 
             var testRequirement = new RequirementItem(RequirementType.SoftwareRequirement);
             testRequirement.ItemTitle = "title";
@@ -437,20 +342,35 @@ AddTrace(item.ItemID);
             traceAnalysis.GetTraceEntityForAnyProperty("SWR").Returns(te);
             traceAnalysis.GetTraceEntityForID("SoftwareRequirement").Returns(te);
 
-            var core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            ClassicAssert.IsTrue(fileSystem.FileExists(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc")));
-            string content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            var content = GenerateDocument();
             string expectedContent = "\n|====\n| typename ID: | 14\n| typename Revision: | rev1\n| typename Category: | \n| Parent ID: | N/A\n| Title: | title\n| Description: a| description\n|====\n";
             Assert.That(content, Is.EqualTo(expectedContent));
 
             fileSystem.File.WriteAllText(TestingHelpers.ConvertFilePath(@"c:\in\template.adoc"), "@@SLMS:unknown(ItemID=33)@@");
-            core = new RoboClerkTextCore(config, dataSources, traceAnalysis, fileProvider, pluginLoader, contentCreatorFactory);
-            core.GenerateDocs();
-            core.SaveDocumentsToDisk();
-            content = fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\out\template.adoc"));
+            content = GenerateDocument();
             Assert.That(content, Is.EqualTo("UNABLE TO CREATE CONTENT, ENSURE THAT THE CONTENT CREATOR CLASS 'SLMS:unknown' IS KNOWN TO ROBOCLERK.\n"));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "fdec72eb-d8f7-4b5b-a520-0e6a2863bc96",
+            Purpose = "Generate an AsciiDoc document containing a diagram using the registered content creator",
+            PostCondition = "The document references the image saved with the supplied bytes in its media directory")]
+        [Test]
+        public void GenerateDocs_DiagramAndDocumentShareOutputDirectory()
+        {
+            const string diagram = "@startuml\nA->B\n@enduml";
+            ConfigureTemplate($"@@@Web:KrokiDiagram(type=plantuml,format=png)\n{diagram}\n@@@");
+            byte[] expected = [0x89, 0x50, 0x4e, 0x47, 0xff];
+            webResources.DownloadImageAsync("https://kroki.io/plantuml/png",
+                Arg.Is<string>(source => source.Trim() == diagram), Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(expected.ToArray()));
+
+            var content = GenerateDocument();
+
+            var mediaDir = fileSystem.Path.Combine(config.OutputDir, "media");
+            var image = fileSystem.Directory.GetFiles(mediaDir).Single();
+            Assert.That(fileSystem.File.ReadAllBytes(image), Is.EqualTo(expected));
+            Assert.That(content.Trim(), Is.EqualTo($"image::media/{fileSystem.Path.GetFileName(image)}[]"));
         }
     }
 }

@@ -1,4 +1,6 @@
-﻿namespace RoboClerk
+﻿using System.Text.Json.Serialization;
+
+namespace RoboClerk
 {
     public class EliminatedAnomalyItem : EliminatedLinkedItem
     {
@@ -18,10 +20,19 @@
             AnomalyDetailedDescription = originalItem.AnomalyDetailedDescription;
         }
 
+        [JsonInclude]
         public string AnomalyState { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string AnomalyAssignee { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string AnomalySeverity { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string AnomalyJustification { get; private set; } = string.Empty;
+
+        [JsonInclude]
         public string AnomalyDetailedDescription { get; private set; } = string.Empty;
     }
 }

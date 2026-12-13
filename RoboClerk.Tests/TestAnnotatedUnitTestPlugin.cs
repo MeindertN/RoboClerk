@@ -181,7 +181,7 @@ class TestClass {
 
         [UnitTestAttribute(
         Purpose = "AnnotatedUnitTestPlugin is created, refresh is called",
-        Identifier = "1C2B7995-DFDF-466B-96D8-B8165VFC28C8",
+        Identifier = "35940E09-9A1A-4B50-8F71-FF108A245829",
         PostCondition = "The appropriate unit test information is extracted")]
         [Test]
         public void TestUnitTestPlugin2()
@@ -223,33 +223,24 @@ class TestClass {
 
         [UnitTestAttribute(
             Identifier = "a04fac6d-e67d-47a7-a024-a69cb926386d",
-            Purpose = "AnnotatedUnitTestPlugin handles malformed configuration file",
-            PostCondition = "Exception is thrown when required configuration sections are missing")]
+            Purpose = "Initialize the annotated unit test plugin without the Purpose table",
+            PostCondition = "Initialization reports the missing Purpose table")]
         [Test]
         public void TestUnitTestPlugin_MalformedConfig()
         {
-            string malformedConfig = @"
-TestDirectories = [""c:/temp""]
-SubDirs = true
-FileMasks = [""Test*.cs""]
-UseGit = false
-AnnotationName = ""TestingAttribute""
-Language = ""csharp""
-# Missing Purpose section deliberately
-[PostCondition]
-	Keyword = ""PostCondition""
-	Optional = false
-";
-            var fileSystemWithMalformedConfig = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml"), new MockFileData(malformedConfig) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\TestDummy.cs"), new MockFileData("test content") },
-            });
+            using var validPlugin = new AnnotatedUnitTestPlugin(fileProviderPlugin);
+            validPlugin.InitializePlugin(configuration);
 
-            var temp = new AnnotatedUnitTestPlugin(new LocalFileSystemPlugin(fileSystemWithMalformedConfig));
+            var path = TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml");
+            var validConfig = fileSystem.File.ReadAllText(path);
+            var start = validConfig.IndexOf("[Purpose]", StringComparison.Ordinal);
+            var end = validConfig.IndexOf("[PostCondition]", StringComparison.Ordinal);
+            fileSystem.File.WriteAllText(path, validConfig.Remove(start, end - start));
+            using var plugin = new AnnotatedUnitTestPlugin(fileProviderPlugin);
 
-            var ex = Assert.Throws<Exception>(() => temp.InitializePlugin(configuration));
-            Assert.That(ex.Message.Contains("could not read its"));
+            var error = Assert.Throws<Exception>(() => plugin.InitializePlugin(configuration));
+            Assert.That(error.InnerException, Is.Not.Null);
+            Assert.That(error.InnerException.Message, Does.Contain("A required table \"Purpose\" is missing"));
         }
 
         [UnitTestAttribute(
@@ -341,7 +332,7 @@ public void AnotherValidTestMethod()
         [UnitTestAttribute(
             Identifier = "8b4425cc-e83a-433d-bfca-54d70ec1145b",
             Purpose = "AnnotatedUnitTestPlugin handles attributes with missing optional fields",
-            PostCondition = "Unit tests are extracted even when optional fields are missing")]
+            PostCondition = "The C# test without an ID gets an ID and no links. The other keeps its ID and links only to TRACE-123 as UnitTests")]
         [Test]
         public void TestUnitTestPlugin_MissingOptionalFields()
         {
@@ -365,26 +356,21 @@ public void TestWithTraceID()
 {
 }}";
 
-            var testFileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml"), fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml")) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\TestOptionalFields.cs"), new MockFileData(fileWithMissingOptionalFields) },
-            });
+            var tests = ReadCSharpAnnotations(fileWithMissingOptionalFields);
+            AssertOptionalFields(tests, "TEST-WITH-TRACE-ID", "TRACE-123", "Test with missing identifier");
+        }
 
-            var temp = new AnnotatedUnitTestPlugin(new LocalFileSystemPlugin(testFileSystem));
-            temp.InitializePlugin(configuration);
-            temp.RefreshItems();
+        private static void AssertOptionalFields(UnitTestItem[] tests, string suppliedId, string traceId, string unlinkedPurpose)
+        {
+            Assert.That(tests, Has.Length.EqualTo(2));
+            var unlinked = tests.Single(test => test.UnitTestPurpose == unlinkedPurpose);
+            Assert.That(unlinked.ItemID, Is.Not.Null.And.Not.Empty);
+            Assert.That(unlinked.LinkedItems, Is.Empty);
 
-            var tests = temp.GetUnitTests().ToArray();
-            Assert.That(tests.Length == 2);
-            
-            // Test without identifier should get auto-generated ID
-            Assert.That(!string.IsNullOrEmpty(tests[0].ItemID));
-            Assert.That(tests[0].UnitTestPurpose == "Test with missing identifier");
-            
-            // Test with identifier should use provided ID
-            Assert.That(tests[1].ItemID == "TEST-WITH-TRACE-ID");
-            Assert.That(tests[1].UnitTestPurpose == "Test with trace ID");
+            var linked = tests.Single(test => test.ItemID == suppliedId);
+            Assert.That(linked.UnitTestPurpose, Is.EqualTo("Test with trace ID"));
+            Assert.That(linked.LinkedItems.Select(link => (link.TargetID, link.LinkType)),
+                Is.EqualTo(new[] { (traceId, ItemLinkType.UnitTests) }));
         }
 
         [UnitTestAttribute(
@@ -517,38 +503,35 @@ public void SecondTestWithDuplicateId()
             Assert.That(ex.Message.Contains("Duplicate unit test identifier"));
         }
 
+        private void AssertMissingAnnotationField(string missingField)
+        {
+            const string source = """
+                class TestClass
+                {
+                    [Test]
+                    [TestingAttribute(Identifier = "UT-1", Purpose = "Read input", PostCondition = "Return content")]
+                    public void ReadInput() { }
+                }
+                """;
+            var valid = ReadCSharpAnnotations(source).Single();
+            Assert.That(valid.UnitTestPurpose, Is.EqualTo("Read input"));
+            Assert.That(valid.UnitTestAcceptanceCriteria, Is.EqualTo("Return content"));
+
+            var argument = missingField == "Purpose" ? ", Purpose = \"Read input\"" : ", PostCondition = \"Return content\"";
+            var incomplete = source.Replace(argument, string.Empty);
+            var error = Assert.Throws<Exception>(() => ReadCSharpAnnotations(incomplete));
+            Assert.That(error.Message, Does.Contain("Required field(s) missing from TestingAttribute attribute for method 'ReadInput'"));
+            Assert.That(error.Message, Does.EndWith(": " + missingField));
+        }
+
         [UnitTestAttribute(
             Identifier = "7c23f883-ee8a-4b86-926e-22c9e0565ca5",
-            Purpose = "AnnotatedUnitTestPlugin throws exception when a single required field is missing",
-            PostCondition = "Exception is thrown with specific field name when only Purpose field is missing")]
+            Purpose = "Read a C# annotation with PostCondition but no Purpose",
+            PostCondition = "The plugin names the method and reports only Purpose as missing")]
         [Test]
         public void TestUnitTestPlugin_SingleMissingRequiredField()
         {
-            string fileWithSingleMissingField = @"
-class TestClass {
-[TestingAttribute(
-    Identifier = ""SINGLE-MISSING-FIELD-TEST"",
-    PostCondition = ""PostCondition is present but Purpose is missing"")]
-[Test]
-public void TestWithoutPurpose()
-{
-}}";
-
-            var testFileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml"), fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml")) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\TestSingleMissing.cs"), new MockFileData(fileWithSingleMissingField) },
-            });
-
-            var temp = new AnnotatedUnitTestPlugin(new LocalFileSystemPlugin(testFileSystem));
-            temp.InitializePlugin(configuration);
-            
-            // The plugin should throw an exception specifically mentioning the missing Purpose field
-            var ex = Assert.Throws<Exception>(() => temp.RefreshItems());
-            Assert.That(ex.Message.Contains("Required field(s) missing"));
-            Assert.That(ex.Message.Contains("Purpose"), "Exception should specifically mention 'Purpose' as the missing field");
-            Assert.That(ex.Message.Contains("TestWithoutPurpose"), "Exception should mention the method name");
-            Assert.That(!ex.Message.Contains("PostCondition"), "Exception should not mention PostCondition since it's provided");
+            AssertMissingAnnotationField("Purpose");
         }
 
         [UnitTestAttribute(
@@ -614,43 +597,12 @@ public void VerbatimStringAttribute() { }}";
 
         [UnitTestAttribute(
             Identifier = "80b27518-fb4d-4e1f-9d29-7fb4bae015ed",
-            Purpose = "AnnotatedUnitTestPlugin throws exception when required fields are missing from attributes",
-            PostCondition = "Exception is thrown when Purpose or PostCondition fields are missing")]
+            Purpose = "Read a C# annotation with Purpose but no PostCondition",
+            PostCondition = "The plugin names the method and reports only PostCondition as missing")]
         [Test]
         public void TestUnitTestPlugin_MissingRequiredFields()
         {
-            string fileWithMissingRequiredFields = @"
-class TestClass {
-[TestingAttribute(
-    Identifier = ""MISSING-PURPOSE-TEST"")]
-[Test]
-public void TestWithoutPurpose()
-{
-}
-
-[TestingAttribute(
-    Identifier = ""MISSING-POSTCONDITION-TEST"",
-    Purpose = ""Test with missing PostCondition"")]
-[Test]
-public void TestWithoutPostCondition()
-{
-}}";
-
-            var testFileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml"), fileSystem.File.ReadAllText(TestingHelpers.ConvertFilePath(@"c:\test\AnnotatedUnitTestPlugin.toml")) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\TestMissingRequired.cs"), new MockFileData(fileWithMissingRequiredFields) },
-            });
-
-            var temp = new AnnotatedUnitTestPlugin(new LocalFileSystemPlugin(testFileSystem));
-            temp.InitializePlugin(configuration);
-            
-            // The plugin should now throw an exception when processing attributes with missing required fields
-            var ex = Assert.Throws<Exception>(() => temp.RefreshItems());
-            Assert.That(ex.Message.Contains("Required field(s) missing"));
-            Assert.That(ex.Message.Contains("TestingAttribute"));
-            Assert.That(ex.Message.Contains("Purpose") || ex.Message.Contains("PostCondition"), 
-                "Exception message should mention the missing required field(s)");
+            AssertMissingAnnotationField("PostCondition");
         }
 
         [UnitTestAttribute(
@@ -925,7 +877,7 @@ public class TestClass {
         [UnitTestAttribute(
             Identifier = "a9e5c20e-e8c1-4916-a132-ad846314d5ca",
             Purpose = "AnnotatedUnitTestPlugin handles Java annotations with missing optional fields",
-            PostCondition = "Java tests with missing optional fields are processed correctly")]
+            PostCondition = "The Java test without an ID gets an ID and no links. The other keeps its ID and links only to TRACE-456 as UnitTests")]
         [Test]
         public void TestUnitTestPlugin_Java_MissingOptionalFields()
         {
@@ -960,16 +912,7 @@ public class TestClass {
             temp.InitializePlugin(configuration);
             temp.RefreshItems();
 
-            var tests = temp.GetUnitTests().ToArray();
-            Assert.That(tests.Length == 2);
-            
-            // First test should have auto-generated ID
-            Assert.That(!string.IsNullOrEmpty(tests[0].ItemID));
-            Assert.That(tests[0].UnitTestPurpose == "Test without ID field");
-            
-            // Second test should have provided ID
-            Assert.That(tests[1].ItemID == "WITH-TRACE-TEST");
-            Assert.That(tests[1].UnitTestPurpose == "Test with trace ID");
+            AssertOptionalFields(temp.GetUnitTests().ToArray(), "WITH-TRACE-TEST", "TRACE-456", "Test without ID field");
         }
 
         [UnitTestAttribute(
@@ -1341,7 +1284,7 @@ def test_standalone_function():
         [UnitTestAttribute(
             Identifier = "4d1a7239-432b-4732-9779-0cb189fbb0a2",
             Purpose = "AnnotatedUnitTestPlugin handles Python decorators with missing optional fields",
-            PostCondition = "Python tests with missing optional fields are processed correctly")]
+            PostCondition = "The Python test without an ID gets an ID and no links. The other keeps its ID and links only to TRACE-789 as UnitTests")]
         [Test]
         public void TestUnitTestPlugin_Python_MissingOptionalFields()
         {
@@ -1375,16 +1318,7 @@ class TestClass(unittest.TestCase):
             temp.InitializePlugin(configuration);
             temp.RefreshItems();
 
-            var tests = temp.GetUnitTests().ToArray();
-            Assert.That(tests.Length == 2);
-            
-            // First test should have auto-generated ID
-            Assert.That(!string.IsNullOrEmpty(tests[0].ItemID));
-            Assert.That(tests[0].UnitTestPurpose == "Test without ID field");
-            
-            // Second test should have provided ID
-            Assert.That(tests[1].ItemID == "WITH-TRACE-TEST");
-            Assert.That(tests[1].UnitTestPurpose == "Test with trace ID");
+            AssertOptionalFields(temp.GetUnitTests().ToArray(), "WITH-TRACE-TEST", "TRACE-789", "Test without ID field");
         }
 
         [UnitTestAttribute(
@@ -1885,7 +1819,7 @@ class TestClass {
         [UnitTestAttribute(
             Identifier = "de4a45e7-ce59-410f-8720-ef4a3326ec7c",
             Purpose = "AnnotatedUnitTestPlugin handles TypeScript decorators with missing optional fields",
-            PostCondition = "TypeScript tests with missing optional fields are processed correctly")]
+            PostCondition = "The TypeScript test without an ID gets an ID and no links. The other keeps its ID and links only to TRACE-999 as UnitTests")]
         [Test]
         public void TestUnitTestPlugin_TypeScript_MissingOptionalFields()
         {
@@ -1918,16 +1852,7 @@ class TestClass {
             temp.InitializePlugin(configuration);
             temp.RefreshItems();
 
-            var tests = temp.GetUnitTests().ToArray();
-            Assert.That(tests.Length == 2);
-            
-            // First test should have auto-generated ID
-            Assert.That(!string.IsNullOrEmpty(tests[0].ItemID));
-            Assert.That(tests[0].UnitTestPurpose == "Test without ID field");
-            
-            // Second test should have provided ID
-            Assert.That(tests[1].ItemID == "WITH-TRACE-TEST");
-            Assert.That(tests[1].UnitTestPurpose == "Test with trace ID");
+            AssertOptionalFields(temp.GetUnitTests().ToArray(), "WITH-TRACE-TEST", "TRACE-999", "Test without ID field");
         }
 
         [UnitTestAttribute(

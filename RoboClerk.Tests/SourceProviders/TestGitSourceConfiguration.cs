@@ -227,7 +227,7 @@ namespace RoboClerk.Tests
                 SourcePath = "src",
                 AuthMethod = GitAuthMethod.Token,
                 CredentialKey = "TOKEN",
-                ShallowClone = true,
+                ShallowClone = false,
                 TimeoutSeconds = 600
             };
 
@@ -243,7 +243,7 @@ namespace RoboClerk.Tests
             Assert.That(clone.SourcePath, Is.EqualTo(original.SourcePath));
             Assert.That(clone.AuthMethod, Is.EqualTo(original.AuthMethod));
             Assert.That(clone.CredentialKey, Is.EqualTo(original.CredentialKey));
-            Assert.That(clone.ShallowClone, Is.EqualTo(original.ShallowClone));
+            Assert.That(clone.ShallowClone, Is.False);
             Assert.That(clone.TimeoutSeconds, Is.EqualTo(original.TimeoutSeconds));
         }
 

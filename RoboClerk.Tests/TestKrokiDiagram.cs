@@ -5,16 +5,19 @@ using RoboClerk.Core;
 using RoboClerk.Core.ASCIIDOCSupport;
 using RoboClerk.Core.Configuration;
 using RoboClerk.Core.DocxSupport;
+using RoboClerk.Core.FileProviders;
 using DocumentFormat.OpenXml.Wordprocessing;
 using System;
 using System.Collections.Generic;
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 namespace RoboClerk.Tests
 {
@@ -51,7 +54,7 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
         Identifier = "9a059772-3256-44c1-863d-48321327f174",
         Purpose = "Kroki content creator generates HTML image tag",
-        PostCondition = "Expected HTML tag is returned")]
+        PostCondition = "The PNG data URI decodes to the downloaded bytes and the image and caption carry the requested title")]
         [Test]
         public void TestKrokiDiagram2()
         {
@@ -69,15 +72,20 @@ namespace RoboClerk.Tests
 
             var doc = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "documentAbbreviation", "documentTemplate");
             
-            byte[] imageBytes = Encoding.UTF8.GetBytes("fake image data");
+            byte[] imageBytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff];
             webResources.DownloadImageAsync("https://kroki.io/plantuml/png", "@startuml\nA->B\n@enduml", Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(imageBytes));
+                .Returns(Task.FromResult(imageBytes.ToArray()));
 
             var result = obj.GetContent(tag, doc);
             
-            Assert.That(result, Does.Contain("<img src=\"data:image/png;base64,"));
-            Assert.That(result, Does.Contain("alt=\"Test Diagram\""));
-            Assert.That(result, Does.Contain("<figcaption>Test Diagram</figcaption>"));
+            var fragment = XElement.Parse($"<root>{result}</root>");
+            var image = fragment.Elements("img").Single();
+            var source = image.Attribute("src").Value;
+            const string prefix = "data:image/png;base64,";
+            Assert.That(source, Does.StartWith(prefix));
+            Assert.That(Convert.FromBase64String(source[prefix.Length..]), Is.EqualTo(imageBytes));
+            Assert.That(image.Attribute("alt").Value, Is.EqualTo("Test Diagram"));
+            Assert.That(fragment.Elements("figcaption").Single().Value, Is.EqualTo("Test Diagram"));
         }
 
         [UnitTestAttribute(
@@ -113,19 +121,17 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
         Identifier = "fdb149c3-805e-4c87-8370-4e3fcba43421",
         Purpose = "Kroki content creator saves file for AsciiDoc format",
-        PostCondition = "File is saved and image tag is returned")]
+        PostCondition = "The AsciiDoc reference points at the saved PNG and the file contains the exact downloaded bytes")]
         [Test]
         public void TestKrokiDiagram4()
         {
             config.OutputFormat.Returns("ASCIIDOC");
-            config.MediaDir.Returns("media");
-            config.OutputDir.Returns("output");
-            
-            // Mock file system behavior
-            fs.GetFileName("media").Returns("media");
-            fs.Combine("output", "media").Returns("output/media");
-            
-            var obj = new KrokiDiagram(dataSources, traceAnalysis, config, fs, webResources);
+            config.MediaDir.Returns(TestingHelpers.ConvertFilePath(@"c:\source\media"));
+            config.OutputDir.Returns(TestingHelpers.ConvertFilePath(@"c:\output"));
+            var files = new MockFileSystem();
+            string output = files.Path.Combine(config.OutputDir, "media");
+            files.Directory.CreateDirectory(output);
+            var obj = new KrokiDiagram(dataSources, traceAnalysis, config, new LocalFileSystemPlugin(files), webResources);
             
             var tag = Substitute.For<IRoboClerkTag>();
             tag.GetParameterOrDefault("type", "plantuml").Returns("plantuml");
@@ -138,15 +144,17 @@ namespace RoboClerk.Tests
 
             var doc = new DocumentConfig("roboclerkID", "documentID", "documentTitle", "documentAbbreviation", "documentTemplate");
             
-            byte[] imageBytes = Encoding.UTF8.GetBytes("fake image data");
-            webResources.DownloadImageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(imageBytes));
+            byte[] imageBytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff];
+            webResources.DownloadImageAsync("https://kroki.io/plantuml/png", "@startuml\nA->B\n@enduml", Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(imageBytes.ToArray()));
 
             var result = obj.GetContent(tag, doc);
             
-            fs.Received().WriteAllBytes(Arg.Is<string>(s => s.StartsWith("output/media/") && s.EndsWith(".png")), Arg.Any<byte[]>());
-            Assert.That(result, Does.Contain("image::media/"));
-            Assert.That(result, Does.Contain(".Test Diagram"));
+            string saved = files.Directory.GetFiles(output).Single();
+            Assert.That(files.Path.GetExtension(saved), Is.EqualTo(".png"));
+            Assert.That(files.File.ReadAllBytes(saved), Is.EqualTo(imageBytes));
+            Assert.That(result.ReplaceLineEndings("\n"),
+                Is.EqualTo($".Test Diagram\nimage::media/{files.Path.GetFileName(saved)}[Test Diagram]"));
         }
 
         [UnitTestAttribute(

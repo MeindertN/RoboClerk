@@ -1,5 +1,4 @@
 using NUnit.Framework;
-using NSubstitute;
 using RoboClerk.Server.Configuration;
 using System;
 using System.Collections.Generic;
@@ -9,17 +8,39 @@ using System.IO.Abstractions.TestingHelpers;
 namespace RoboClerk.Tests.Server
 {
     [TestFixture]
+    [NonParallelizable]
     [Description("Tests for the ServerConfigurationLoader that loads server configuration from TOML files")]
     public class TestServerConfigurationLoader
     {
         private IFileSystem mockFileSystem;
         private ServerConfigurationLoader loader;
+        private readonly Dictionary<string, string> previousEnvironment = new();
 
         [SetUp]
         public void Setup()
         {
             mockFileSystem = new MockFileSystem();
             loader = new ServerConfigurationLoader(mockFileSystem);
+
+            // The loader applies environment overrides even when the configuration file is missing.
+            string[] overrides =
+            [
+                "ROBOCLERK_HTTP_PORT", "ROBOCLERK_HOST_ADDRESS", "ROBOCLERK_LOG_LEVEL",
+                "ROBOCLERK_CORS_ORIGINS", "SP_CLIENT_ID", "SP_TENANT_ID", "SP_CLIENT_SECRET"
+            ];
+            foreach (var key in overrides)
+            {
+                previousEnvironment[key] = Environment.GetEnvironmentVariable(key);
+                Environment.SetEnvironmentVariable(key, null);
+            }
+        }
+
+        [TearDown]
+        public void RestoreEnvironment()
+        {
+            foreach (var (key, value) in previousEnvironment)
+                Environment.SetEnvironmentVariable(key, value);
+            previousEnvironment.Clear();
         }
 
         [UnitTestAttribute(
@@ -385,7 +406,6 @@ HostAddress = ""localhost""
             Identifier = "F6D282B5-A88F-4B22-A371-E3265B7C7F46",
             Purpose = "LoadConfiguration supports SharePoint secrets from the command line and the environment",
             PostCondition = "A nonempty command-line secret takes precedence over the environment variable")]
-        [NonParallelizable]
         [TestCase("command-line-secret", null, "command-line-secret")]
         [TestCase(null, "environment-secret", "environment-secret")]
         [TestCase("command-line-secret", "environment-secret", "command-line-secret")]
@@ -393,24 +413,15 @@ HostAddress = ""localhost""
         public void LoadConfiguration_ResolvesSharePointClientSecret(
             string commandLineSecret, string environmentSecret, string expectedSecret)
         {
-            const string variableName = "SP_CLIENT_SECRET";
-            var previousSecret = Environment.GetEnvironmentVariable(variableName);
-            try
-            {
-                Environment.SetEnvironmentVariable(variableName, environmentSecret);
-                var configPath = TestingHelpers.ConvertFilePath(@"C:\config\RoboClerk.Server.toml");
-                var options = commandLineSecret == null
-                    ? null
-                    : new Dictionary<string, string> { { "SPClientSecret", commandLineSecret } };
+            Environment.SetEnvironmentVariable("SP_CLIENT_SECRET", environmentSecret);
+            var configPath = TestingHelpers.ConvertFilePath(@"C:\config\RoboClerk.Server.toml");
+            var options = commandLineSecret == null
+                ? null
+                : new Dictionary<string, string> { { "SPClientSecret", commandLineSecret } };
 
-                var config = loader.LoadConfiguration(configPath, options);
+            var config = loader.LoadConfiguration(configPath, options);
 
-                Assert.That(config.SharePoint.ClientSecret, Is.EqualTo(expectedSecret));
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(variableName, previousSecret);
-            }
+            Assert.That(config.SharePoint.ClientSecret, Is.EqualTo(expectedSecret));
         }
 
         [UnitTestAttribute(
@@ -468,8 +479,8 @@ TempFileCleanupIntervalMinutes = 60
 
         [UnitTestAttribute(
             Identifier = "252CF934-3B7B-453C-85DA-B7DC499809DC",
-            Purpose = "LoadConfiguration parses complete configuration file",
-            PostCondition = "All sections are parsed correctly")]
+            Purpose = "Load one TOML file with nondefault values in every server configuration section",
+            PostCondition = "All twelve sections retain the supplied values")]
         [Test]
         public void LoadConfiguration_CompleteFile_ParsedCorrectly()
         {
@@ -479,16 +490,16 @@ TempFileCleanupIntervalMinutes = 60
 HttpPort = 5000
 HttpsPort = 5001
 HostAddress = ""127.0.0.1""
-UseHttpsRedirection = true
+UseHttpsRedirection = false
 Environment = ""Staging""
 
 [API]
 BasePath = ""/api""
-EnableSwaggerInProduction = false
+EnableSwaggerInProduction = true
 
 [CORS]
-EnableCORS = true
-AllowedOrigins = ""*""
+EnableCORS = false
+AllowedOrigins = ""https://app.example.com""
 
 [Logging]
 ServerLogLevel = ""WARN""
@@ -497,20 +508,27 @@ ServerLogLevel = ""WARN""
 ProjectSessionTimeoutMinutes = 30
 
 [Performance]
-EnableResponseCaching = true
+EnableResponseCaching = false
 
 [Security]
-EnableApiKeyAuth = false
+EnableApiKeyAuth = true
+
+[FileSystem]
+AllowedTemplateExtensions = "".docx,.adoc""
 
 [SharePoint]
 ClientId = ""test-client""
 TenantId = ""test-tenant""
 
+[Git]
+DefaultShallowClone = false
+MaxRepoSizeMB = 750
+
 [HealthCheck]
-EnableHealthChecks = true
+EnableHealthChecks = false
 
 [Monitoring]
-EnableApplicationInsights = false
+EnableApplicationInsights = true
 ";
             var configPath = TestingHelpers.ConvertFilePath(@"C:\config\RoboClerk.Server.toml");
             mockFileSystem.Directory.CreateDirectory(TestingHelpers.ConvertFilePath(@"C:\config"));
@@ -521,13 +539,25 @@ EnableApplicationInsights = false
 
             // Assert
             Assert.That(config.Server.HttpPort, Is.EqualTo(5000));
+            Assert.That(config.Server.HttpsPort, Is.EqualTo(5001));
+            Assert.That(config.Server.HostAddress, Is.EqualTo("127.0.0.1"));
+            Assert.That(config.Server.UseHttpsRedirection, Is.False);
             Assert.That(config.Server.Environment, Is.EqualTo("Staging"));
             Assert.That(config.API.BasePath, Is.EqualTo("/api"));
-            Assert.That(config.CORS.EnableCORS, Is.True);
+            Assert.That(config.API.EnableSwaggerInProduction, Is.True);
+            Assert.That(config.CORS.EnableCORS, Is.False);
+            Assert.That(config.CORS.AllowedOrigins, Is.EqualTo("https://app.example.com"));
             Assert.That(config.Logging.ServerLogLevel, Is.EqualTo("WARN"));
             Assert.That(config.Session.ProjectSessionTimeoutMinutes, Is.EqualTo(30));
+            Assert.That(config.Performance.EnableResponseCaching, Is.False);
+            Assert.That(config.Security.EnableApiKeyAuth, Is.True);
+            Assert.That(config.FileSystem.AllowedTemplateExtensions, Is.EqualTo(".docx,.adoc"));
             Assert.That(config.SharePoint.ClientId, Is.EqualTo("test-client"));
-            Assert.That(config.HealthCheck.EnableHealthChecks, Is.True);
+            Assert.That(config.SharePoint.TenantId, Is.EqualTo("test-tenant"));
+            Assert.That(config.Git.DefaultShallowClone, Is.False);
+            Assert.That(config.Git.MaxRepoSizeMB, Is.EqualTo(750));
+            Assert.That(config.HealthCheck.EnableHealthChecks, Is.False);
+            Assert.That(config.Monitoring.EnableApplicationInsights, Is.True);
         }
 
         [UnitTestAttribute(

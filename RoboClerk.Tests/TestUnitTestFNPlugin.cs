@@ -212,36 +212,24 @@ class TestClass {
         }
 
         [UnitTestAttribute(
-        Purpose = "UnitTestFNPlugin handles invalid function mask correctly",
+        Purpose = "Initialize the plugin with a function mask that starts with literal text",
         Identifier = "4ed831a6-687a-4b27-b27c-510bc6abc614",
-        PostCondition = "Exception is thrown for invalid function mask")]
+        PostCondition = "Initialization reports that the mask must start with an element identifier")]
         [Test]
         public void TestUnitTestFNPlugin_InvalidFunctionMask()
         {
-            StringBuilder configFile = new StringBuilder();
-            configFile.Append(@"
-[[TestConfigurations]]
-Language = ""csharp""
-TestDirectory = """ + TestingHelpers.ConvertFilePath(@"c:\temp") + @"""
-SubDirs = true
-FileMasks = [""Test*.cs""]
-Project = ""RoboClerk""
-FunctionMask = ""INVALID_MASK_WITHOUT_ELEMENT_IDENTIFIER""
-SectionSeparator = ""_""
+            var provider = new LocalFileSystemPlugin(fileSystem);
+            using var validPlugin = new UnitTestFNPlugin(provider);
+            validPlugin.InitializePlugin(configuration);
 
-UseGit = false
-");
+            var path = TestingHelpers.ConvertFilePath(@"c:\test\UnitTestFNPlugin.toml");
+            var validConfig = fileSystem.File.ReadAllText(path);
+            fileSystem.File.WriteAllText(path, validConfig.Replace("<PURPOSE>", "prefix_<PURPOSE>"));
+            using var plugin = new UnitTestFNPlugin(provider);
 
-            var testFileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-            {
-                { TestingHelpers.ConvertFilePath(@"c:\test\UnitTestFNPlugin.toml"), new MockFileData(configFile.ToString()) },
-                { TestingHelpers.ConvertFilePath(@"c:\temp\TestDummy.cs"), new MockFileData("test content") },
-            });
-
-            var temp = new UnitTestFNPlugin(new LocalFileSystemPlugin(testFileSystem));
-
-            var ex = Assert.Throws<Exception>(() => temp.InitializePlugin(configuration));
-            Assert.That(ex.Message.Contains("could not read"));
+            var error = Assert.Throws<Exception>(() => plugin.InitializePlugin(configuration));
+            Assert.That(error.InnerException, Is.Not.Null);
+            Assert.That(error.InnerException.Message, Does.Contain("Function Mask must start with an element identifier"));
         }
 
         #endregion Basic Tests
@@ -250,7 +238,7 @@ UseGit = false
 
         [UnitTestAttribute(
         Purpose = "UnitTestFNPlugin processes Java methods correctly with TreeSitter",
-        Identifier = "d3573677-c17d-4623-9172-dbndsff2abe9b",
+        Identifier = "b3e5fdb0-d713-47a7-b2c1-1db487a6ec9c",
         PostCondition = "Java unit test methods are correctly extracted and parsed")]
         [Test]
         public void TestUnitTestFNPlugin_Java_ExtractTests()
@@ -614,7 +602,7 @@ function standalone_js_function_VERIFIES_standalone_js_functions_work() {
         [UnitTestAttribute(
         Purpose = "UnitTestFNPlugin handles complex function masks with IDENTIFIER and TRACEID elements",
         Identifier = "61d4f6a4-4691-404b-ac54-944299cd7924",
-        PostCondition = "Complex function masks with all element types are correctly parsed")]
+        PostCondition = "Both tests retain their IDs, descriptions and file names and each has exactly one UnitTests link to its own requirement")]
         [Test]
         public void TestUnitTestFNPlugin_ComplexFunctionMask()
         {
@@ -662,18 +650,20 @@ class TestClass {
 
             var tests = temp.GetUnitTests().ToArray();
 
-            Assert.That(tests.Length == 2);
-            
-            // First test
-            Assert.That(tests[0].ItemID == "ID123");
-            Assert.That(tests[0].UnitTestPurpose == "This is complex test");
-            Assert.That(tests[0].UnitTestAcceptanceCriteria == "that complex parsing works");
-            Assert.That(tests[0].UnitTestFileName == "TestComplex.cs");
-            
-            // Second test
-            Assert.That(tests[1].ItemID == "ID456");
-            Assert.That(tests[1].UnitTestPurpose == "Another complex test");
-            Assert.That(tests[1].UnitTestAcceptanceCriteria == "another complex result");
+            Assert.That(tests, Has.Length.EqualTo(2));
+            Assert.That(tests.Select(test => test.UnitTestFileName), Is.All.EqualTo("TestComplex.cs"));
+
+            var first = tests.Single(test => test.ItemID == "ID123");
+            Assert.That(first.UnitTestPurpose, Is.EqualTo("This is complex test"));
+            Assert.That(first.UnitTestAcceptanceCriteria, Is.EqualTo("that complex parsing works"));
+            Assert.That(first.LinkedItems.Select(link => (link.TargetID, link.LinkType)),
+                Is.EqualTo(new[] { ("REQ001", ItemLinkType.UnitTests) }));
+
+            var second = tests.Single(test => test.ItemID == "ID456");
+            Assert.That(second.UnitTestPurpose, Is.EqualTo("Another complex test"));
+            Assert.That(second.UnitTestAcceptanceCriteria, Is.EqualTo("another complex result"));
+            Assert.That(second.LinkedItems.Select(link => (link.TargetID, link.LinkType)),
+                Is.EqualTo(new[] { ("REQ002", ItemLinkType.UnitTests) }));
         }
 
         [UnitTestAttribute(

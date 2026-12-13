@@ -370,31 +370,33 @@ namespace RoboClerk.Tests
 
         [UnitTestAttribute(
         Identifier = "e0b54f30-f849-4b8f-baab-782eba3f3acc",
-        Purpose = "CheckResults handles unit test links correctly",
-        PostCondition = "Unit test results are correctly matched")]
+        Purpose = "Check a system test linked to UT1 when an unrelated unit test has the opposite result",
+        PostCondition = "Only the result of UT1 determines whether the summary reports a failure or a pass")]
         [Test]
         public void SoftwareSystemRenderTestUnitTestLink()
         {
             var sst = new SoftwareSystemTest(dataSources, traceAnalysis, config);
-            var tag = new RoboClerkTextTag(0, 28, "@@SLMS:TC(CheckResults=true)@@", true);
-            
-            testcaseItems.Clear();
-            results.Clear();
-
+            const string text = "@@SLMS:TC(CheckResults=true)@@";
+            var tag = new RoboClerkTextTag(0, text.Length, text, true);
             var item = new SoftwareSystemTestItem { ItemID = "TC1", TestCaseAutomated = true, TestCaseToUnitTest = true };
             item.AddLinkedItem(new ItemLink("UT1", ItemLinkType.UnitTest));
+            testcaseItems.Clear();
             testcaseItems.Add(item);
-            
-            var testResult = new TestResult("UT1", TestType.UNIT, TestResultStatus.PASS);
-            results.Add(testResult);
 
-            // Ensure dataSources returns the updated lists
-            dataSources.GetAllTestResults().Returns(results);
-            // Note: dataSources.GetItems(te).Returns(testcaseItems) was set in Setup and testcaseItems is the same list instance
+            results.Clear();
+            results.Add(new TestResult("UT2", TestType.UNIT, TestResultStatus.PASS));
+            results.Add(new TestResult("UT1", TestType.UNIT, TestResultStatus.FAIL));
 
-            string content = sst.GetContent(tag, documentConfig);
-            
-            Assert.That(content, Does.Contain("All automated tests from the test plan were successfully executed and passed"));
+            var failure = sst.GetContent(tag, documentConfig);
+            Assert.That(failure.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+                Is.EqualTo(new[] { "RoboClerk detected problems with the automated testing:", "* Test with ID \"UT1\" has failed." }));
+
+            results.Clear();
+            results.Add(new TestResult("UT1", TestType.UNIT, TestResultStatus.PASS));
+            results.Add(new TestResult("UT2", TestType.UNIT, TestResultStatus.FAIL));
+
+            var success = sst.GetContent(tag, documentConfig);
+            Assert.That(success.Trim(), Is.EqualTo("All automated tests from the test plan were successfully executed and passed."));
         }
 
         [UnitTestAttribute(

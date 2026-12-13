@@ -298,7 +298,7 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "08AA0272-472E-45D4-9C20-BFFDD4261CD7",
             Purpose = "Combine a local base path with a subdirectory and file name",
-            PostCondition = "The result starts with the local base path and SharePoint receives no Combine call")]
+            PostCondition = "The result includes the full local path, subdirectory and filename without calling SharePoint")]
         [Test]
         public void Combine_LocalPath_UsesLocalProvider()
         {
@@ -309,7 +309,7 @@ namespace RoboClerk.Tests
             var combined = smartProvider.Combine(TestingHelpers.ConvertFilePath(@"C:\local"), "subdir", "file.txt");
 
             // Assert
-            Assert.That(combined, Does.StartWith(TestingHelpers.ConvertFilePath(@"C:\local")));
+            Assert.That(combined, Is.EqualTo(TestingHelpers.ConvertFilePath(@"C:\local\subdir\file.txt")));
             mockSharePointProvider.DidNotReceive().Combine(Arg.Any<string[]>());
         }
 
@@ -387,20 +387,20 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "E7EA3DD5-BEE7-4F5A-A57A-540646A6DF27",
             Purpose = "Copy a file from SharePoint to the local file system",
-            PostCondition = "SharePoint receives one ReadAllBytes call for source.txt and the local destination file exists")]
+            PostCondition = "The local file contains the exact bytes read once from SharePoint and the source is retained")]
         [Test]
         public void CopyFile_DifferentProviders_ReadsAndWrites()
         {
-            // Arrange
             smartProvider.RegisterProvider(mockSharePointProvider);
-            mockSharePointProvider.ReadAllBytes("source.txt").Returns(new byte[] { 1, 2, 3 });
+            var destination = TestingHelpers.ConvertFilePath(@"C:\local\dest.bin");
+            byte[] expected = [0x00, 0xff, 0x41, 0x80];
+            mockSharePointProvider.ReadAllBytes("source.bin").Returns(_ => expected.ToArray());
 
-            // Act - Copy from SharePoint to local
-            smartProvider.CopyFile("sp://source.txt", TestingHelpers.ConvertFilePath(@"C:\local\dest.txt"), false);
+            smartProvider.CopyFile("sp://source.bin", destination, false);
 
-            // Assert
-            mockSharePointProvider.Received(1).ReadAllBytes("source.txt");
-            Assert.That(mockFileSystem.File.Exists(TestingHelpers.ConvertFilePath(@"C:\local\dest.txt")), Is.True);
+            mockSharePointProvider.Received(1).ReadAllBytes("source.bin");
+            mockSharePointProvider.DidNotReceive().DeleteFile(Arg.Any<string>());
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(expected));
         }
 
         [UnitTestAttribute(
@@ -423,21 +423,159 @@ namespace RoboClerk.Tests
         [UnitTestAttribute(
             Identifier = "6BA7B8EA-5AAA-4301-8A70-A0991B4BD83F",
             Purpose = "Move a file from SharePoint to the local file system",
-            PostCondition = "SharePoint receives one read and one delete request for source.txt and the local destination file exists")]
+            PostCondition = "The local file contains the exact bytes read once from SharePoint and the source is deleted once")]
         [Test]
         public void MoveFile_DifferentProviders_CopiesAndDeletes()
         {
-            // Arrange
             smartProvider.RegisterProvider(mockSharePointProvider);
-            mockSharePointProvider.ReadAllBytes("source.txt").Returns(new byte[] { 1, 2, 3 });
+            var destination = TestingHelpers.ConvertFilePath(@"C:\local\dest.bin");
+            byte[] expected = [0x00, 0xff, 0x41, 0x80];
+            mockSharePointProvider.ReadAllBytes("source.bin").Returns(_ => expected.ToArray());
 
-            // Act - Move from SharePoint to local
-            smartProvider.MoveFile("sp://source.txt", TestingHelpers.ConvertFilePath(@"C:\local\dest.txt"), false);
+            smartProvider.MoveFile("sp://source.bin", destination, false);
 
-            // Assert
-            mockSharePointProvider.Received(1).ReadAllBytes("source.txt");
-            mockSharePointProvider.Received(1).DeleteFile("source.txt");
-            Assert.That(mockFileSystem.File.Exists(TestingHelpers.ConvertFilePath(@"C:\local\dest.txt")), Is.True);
+            mockSharePointProvider.Received(1).ReadAllBytes("source.bin");
+            mockSharePointProvider.Received(1).DeleteFile("source.bin");
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(expected));
+        }
+
+        private const string RemoteSource = "sp://source.bin";
+        private static readonly byte[] SourceBytes = [0x00, 0xff, 0x41, 0x80];
+        private static readonly byte[] DestinationBytes = [0x7f, 0x00, 0x81, 0x02, 0x03];
+
+        private string PrepareExistingDestination()
+        {
+            smartProvider.RegisterProvider(mockSharePointProvider);
+            mockSharePointProvider.ReadAllBytes("source.bin").Returns(_ => SourceBytes.ToArray());
+            var destination = TestingHelpers.ConvertFilePath(@"C:\local\dest.bin");
+            mockFileSystem.File.WriteAllBytes(destination, DestinationBytes.ToArray());
+            return destination;
+        }
+
+        [UnitTestAttribute(
+            Identifier = "a0b69bea-fd87-4fab-b1ed-ffb228670c06",
+            Purpose = "Copy across providers to an existing local file with the default overwrite setting",
+            PostCondition = "An IOException identifies the destination and both files are preserved")]
+        [Test]
+        public void CopyFile_ExistingLocalDestination_RejectsOverwriteByDefault()
+        {
+            var destination = PrepareExistingDestination();
+
+            var error = Assert.Throws<IOException>(() => smartProvider.CopyFile(RemoteSource, destination));
+
+            Assert.That(error.Message, Does.Contain(destination));
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(DestinationBytes));
+            mockSharePointProvider.DidNotReceive().ReadAllBytes(Arg.Any<string>());
+            mockSharePointProvider.DidNotReceive().DeleteFile(Arg.Any<string>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "330b0757-ae42-444c-9dca-b36510c68a5e",
+            Purpose = "Move across providers to an existing local file with overwrite disabled",
+            PostCondition = "An IOException leaves the destination intact and the remote source is never deleted")]
+        [Test]
+        public void MoveFile_ExistingLocalDestination_RejectsOverwriteAndPreservesSource()
+        {
+            var destination = PrepareExistingDestination();
+
+            Assert.Throws<IOException>(() => smartProvider.MoveFile(RemoteSource, destination, overwrite: false));
+
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(DestinationBytes));
+            mockSharePointProvider.DidNotReceive().DeleteFile(Arg.Any<string>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "ed54bac4-d6de-45d9-8fc7-29c6ddd2cb6c",
+            Purpose = "Copy across providers to an existing local file with overwrite enabled",
+            PostCondition = "The destination contains exactly the source bytes and the source is retained")]
+        [Test]
+        public void CopyFile_OverwriteEnabled_ReplacesOnlyDestination()
+        {
+            var destination = PrepareExistingDestination();
+
+            smartProvider.CopyFile(RemoteSource, destination, overwrite: true);
+
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(SourceBytes));
+            mockSharePointProvider.DidNotReceive().DeleteFile(Arg.Any<string>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "2af5b061-b20f-40a6-b499-0eadab21aad3",
+            Purpose = "Move across providers to an existing local file with overwrite enabled",
+            PostCondition = "The destination contains exactly the source bytes and the source is deleted once")]
+        [Test]
+        public void MoveFile_OverwriteEnabled_ReplacesDestinationAndDeletesSource()
+        {
+            var destination = PrepareExistingDestination();
+
+            smartProvider.MoveFile(RemoteSource, destination, overwrite: true);
+
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(SourceBytes));
+            mockSharePointProvider.Received(1).DeleteFile("source.bin");
+        }
+
+        [UnitTestAttribute(
+            Identifier = "31c3bb3d-0c4b-4715-bba5-42db89f5e7bb",
+            Purpose = "Move a local file to an existing remote destination without enabling overwrite",
+            PostCondition = "The provider checks the path without its prefix, writes nothing and leaves the local file intact")]
+        [Test]
+        public void MoveFile_ExistingRemoteDestination_PreservesBothFiles()
+        {
+            smartProvider.RegisterProvider(mockSharePointProvider);
+            var source = TestingHelpers.ConvertFilePath(@"C:\local\source.bin");
+            mockFileSystem.File.WriteAllBytes(source, SourceBytes.ToArray());
+            mockSharePointProvider.FileExists("folder/dest.bin").Returns(true);
+
+            var error = Assert.Throws<IOException>(() => smartProvider.MoveFile(source, "sp://folder/dest.bin"));
+
+            Assert.That(error.Message, Does.Contain("sp://folder/dest.bin"));
+            mockSharePointProvider.DidNotReceive().WriteAllBytes(Arg.Any<string>(), Arg.Any<byte[]>());
+            mockSharePointProvider.DidNotReceive().OpenWrite(Arg.Any<string>(), Arg.Any<FileMode>());
+            Assert.That(mockFileSystem.File.ReadAllBytes(source), Is.EqualTo(SourceBytes));
+        }
+
+        [UnitTestAttribute(
+            Identifier = "b3cd5231-a64a-496a-9fa1-23044b331ffa",
+            Purpose = "Create the destination while a cross-provider move is reading its source",
+            PostCondition = "Exclusive creation rejects the move, preserving the newly created file and the source")]
+        [Test]
+        public void MoveFile_DestinationAppearsDuringRead_PreservesBothFiles()
+        {
+            smartProvider.RegisterProvider(mockSharePointProvider);
+            var destination = TestingHelpers.ConvertFilePath(@"C:\local\dest.bin");
+            mockSharePointProvider.ReadAllBytes("source.bin").Returns(_ =>
+            {
+                mockFileSystem.File.WriteAllBytes(destination, DestinationBytes.ToArray());
+                return SourceBytes.ToArray();
+            });
+
+            Assert.Throws<IOException>(() => smartProvider.MoveFile(RemoteSource, destination));
+
+            Assert.That(mockFileSystem.File.ReadAllBytes(destination), Is.EqualTo(DestinationBytes));
+            mockSharePointProvider.DidNotReceive().DeleteFile(Arg.Any<string>());
+        }
+
+        [UnitTestAttribute(
+            Identifier = "b26b0c7a-76bf-46e4-8ccc-818bb983653f",
+            Purpose = "Move a local file to SharePoint when an explicitly allowed replacement fails",
+            PostCondition = "The write error reaches the caller and the source file retains all original bytes")]
+        [Test]
+        public void MoveFile_DestinationWriteFails_PreservesSource()
+        {
+            smartProvider.RegisterProvider(mockSharePointProvider);
+            var source = TestingHelpers.ConvertFilePath(@"C:\local\source.bin");
+            byte[] expected = [0x10, 0x00, 0xff, 0x80];
+            mockFileSystem.File.WriteAllBytes(source, expected.ToArray());
+            var writeError = new IOException("Destination write failed");
+            mockSharePointProvider
+                .When(provider => provider.WriteAllBytes("dest.bin", Arg.Any<byte[]>()))
+                .Do(_ => throw writeError);
+
+            var error = Assert.Throws<IOException>(() => smartProvider.MoveFile(source, "sp://dest.bin", overwrite: true));
+
+            Assert.That(error, Is.SameAs(writeError));
+            mockSharePointProvider.Received(1).WriteAllBytes("dest.bin", Arg.Is<byte[]>(bytes => Enumerable.SequenceEqual(bytes, expected)));
+            Assert.That(mockFileSystem.File.ReadAllBytes(source), Is.EqualTo(expected));
         }
 
         [UnitTestAttribute(

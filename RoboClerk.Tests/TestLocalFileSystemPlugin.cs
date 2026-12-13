@@ -23,7 +23,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "A1B2CVD4-E5F6-7890-ABCD-EF1234567890",
+        Identifier = "7D9081A2-7541-4826-901C-E03C72E7DC15",
         Purpose = "LocalFileSystemPlugin constructor throws ArgumentNullException when IFileSystem is null",
         PostCondition = "ArgumentNullException is thrown with appropriate parameter name")]
         [Test]
@@ -284,7 +284,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "D6E7F8G9-0123-4567-D012-678901ABCDEF",
+        Identifier = "71A54EE1-DF9B-4CCD-9EE8-989F13C66242",
         Purpose = "GetFileName returns file name from full path",
         PostCondition = "Method returns correct file name")]
         [Test]
@@ -301,7 +301,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "E7F8G9H0-1234-5678-E123-456789ABCDEF",
+        Identifier = "05DCD23C-4C7D-43DE-940E-A5E9422F2545",
         Purpose = "GetDirectoryName returns directory name from full path",
         PostCondition = "Method returns correct directory name")]
         [Test]
@@ -318,7 +318,7 @@ namespace RoboClerk.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "F8G9H0I1-2345-6789-F234-567890ABCDEF",
+        Identifier = "FBEAE004-3A0A-4D75-B8AB-2D3B2225286C",
         Purpose = "ConfigureServices registers IFileSystem in service collection",
         PostCondition = "IFileSystem is registered and can be resolved from service provider")]
         [Test]

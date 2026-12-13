@@ -195,7 +195,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "L9C3D4E5-F6A7-8901-BCDE-F23456789012",
+        Identifier = "0850E6E5-17F9-43DC-AD26-023A1EB7AA3F",
         Purpose = "CustomFieldList is deserialized correctly",
         PostCondition = "All custom fields are properly parsed from JSON")]
         [Test]
@@ -746,7 +746,7 @@ namespace RoboClerk.Redmine.Tests
         #region RedmineSLMSPlugin Tests
 
         [UnitTestAttribute(
-        Identifier = "C9D0E1F2-A345-6789-C345-901W3ABCDEF0",
+        Identifier = "59B29E15-E8D0-4AC0-9842-85F4798BE9BE",
         Purpose = "RedmineSLMSPlugin is created successfully",
         PostCondition = "No exception is thrown and plugin has correct name and description")]
         [Test]
@@ -1682,7 +1682,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-            Identifier = "2e0fdbc3-f0eb-4175-bdf2-bd03ac6f486",
+            Identifier = "1cdadad5-4c31-4d7c-9259-98a7c84cee8a",
             Purpose = "Refreshing Redmine items reports the configured address when the connection fails",
             PostCondition = "The error names Redmine and includes the address without credentials or query parameters. The original exception is retained for logging.")]
         [Test]
@@ -1818,7 +1818,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "D6E7F8G9-0123-4567-D012-678901AB23BV",
+        Identifier = "7ADAAD57-B049-4AE9-AD6A-61068E9C30B9",
         Purpose = "CreateSOUP correctly creates a SOUPItem from Redmine issues",
         PostCondition = "SOUPItem is created with correct properties from Redmine issues")]
         [Test]
@@ -1867,7 +1867,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "E7F8GMND-1234-5678-E123-456789ABCDEF",
+        Identifier = "C6C91BCB-7B48-4E19-B58B-235752F738E9",
         Purpose = "CreateBug correctly creates an AnomalyItem from Redmine issues",
         PostCondition = "AnomalyItem is created with correct properties from Redmine issues")]
         [Test]
@@ -1905,7 +1905,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "F8G9H0I1-2345-6789-F234-56789023CDEF",
+        Identifier = "E2E99465-1B08-4580-9E60-CBDEF7BF0355",
         Purpose = "CreateRisk correctly creates a RiskItem from Redmine issues",
         PostCondition = "RiskItem is created with correct properties from Redmine issues")]
         [Test]
@@ -1959,7 +1959,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "G9H0I1J2-3456-7890-G345-678901A8XDEF",
+        Identifier = "C2CA30F2-340A-4D6C-8C26-0039DFF79AFB",
         Purpose = "CreateRisk throws exception when risk has multiple related issues",
         PostCondition = "Exception is thrown with appropriate message when risk has more than one related issue")]
         [Test]
@@ -1979,7 +1979,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "H0I1J2K3-4567-8901-H456-789012ABCDEF",
+        Identifier = "30687215-3927-47E5-AABF-A5481F187B5E",
         Purpose = "CreateRequirement correctly creates a RequirementItem with proper properties and child links",
         PostCondition = "RequirementItem is created with correct properties and child links for issues that reference it as their parent")]
         [Test]
@@ -2047,7 +2047,7 @@ namespace RoboClerk.Redmine.Tests
         }
 
         [UnitTestAttribute(
-        Identifier = "I1J2K3L4-5678-9012-I567-890123ABCDEF",
+        Identifier = "9422CF5F-719C-476C-9391-2C111CAC02E6",
         Purpose = "ShouldIgnoreIssue correctly filters items based on custom field values",
         PostCondition = "Items are correctly filtered based on custom field inclusion and exclusion rules")]
         [Test]
