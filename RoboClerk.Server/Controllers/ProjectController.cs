@@ -137,6 +137,9 @@ namespace RoboClerk.Server.Controllers
                     return BadRequest(result);
                 }
                 
+                if (!serverConfiguration.API.EnableDocumentRender)
+                    result = result with { Capabilities = result.Capabilities.Where(c => c is not ("documentRenderV1" or "tagIssuesV1")).ToArray() };
+
                 // Automatically validate the project for Word add-in use
                 var isValid = projectManager.ValidateProjectForWordAddInAsync(result.ProjectId!, effectiveRequest);
                 if (!isValid)
@@ -225,8 +228,45 @@ namespace RoboClerk.Server.Controllers
         }
 
         /// <summary>
-        /// Generate content for a specific content control in the Word document
+        /// Render an ordered live Word snapshot or check saved project evidence.
         /// </summary>
+        [HttpPost("project/{projectId}/document/render")]
+        [RequestSizeLimit(8 * 1024 * 1024)]
+        public async Task<ActionResult<DocumentRenderResult>> RenderDocument(
+            string projectId, [FromBody] DocumentRenderRequest request, CancellationToken cancellationToken)
+        {
+            if (!serverConfiguration.API.EnableDocumentRender)
+                return NotFound(new { error = "Document rendering is disabled on this server." });
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Min(240, serverConfiguration.API.RequestTimeoutSeconds)));
+            try
+            {
+                return Ok(await projectManager.RenderDocumentAsync(projectId, request, timeout.Token));
+            }
+            catch (RenderConflictException ex)
+            {
+                return Conflict(new { error = ex.Message, ex.ProjectRevision });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
+            catch (BadHttpRequestException ex)
+            {
+                return StatusCode(ex.StatusCode, new { error = ex.Message });
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return StatusCode(504, new { error = "The document calculation timed out." });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.Error(ex, "Document calculation failed for {ProjectId}", projectId);
+                return StatusCode(500, new { error = "Could not calculate the document. Check project inputs." });
+            }
+        }
+
         [HttpPost("project/{projectId}/content")]
         public async Task<ActionResult<TagContentResult>> GenerateContentForContentControl(
             string projectId, 
@@ -507,7 +547,8 @@ namespace RoboClerk.Server.Controllers
         /// Get a specific template file (binary)
         /// </summary>
         [HttpGet("project/{projectId}/template-file")]
-        public async Task<IActionResult> GetTemplateFile(string projectId, [FromQuery] string fileName)
+        public async Task<IActionResult> GetTemplateFile(string projectId, [FromQuery] string fileName,
+            [FromQuery] string? projectRevision = null, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(projectId))
                 return BadRequest("Project ID is required");
@@ -519,9 +560,15 @@ namespace RoboClerk.Server.Controllers
             {
                 logger.Debug($"Getting template file content: {fileName} for project {projectId}");
                 
-                var content = await projectManager.GetTemplateFileContentAsync(projectId, fileName);
+                var content = projectRevision == null
+                    ? await projectManager.GetTemplateFileContentAsync(projectId, fileName)
+                    : await projectManager.GetTemplateFileContentAsync(projectId, fileName, projectRevision, cancellationToken);
                 
                 return File(content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName);
+            }
+            catch (RenderConflictException ex)
+            {
+                return Conflict(new { error = ex.Message, ex.ProjectRevision });
             }
             catch (ArgumentException ex)
             {
@@ -533,7 +580,7 @@ namespace RoboClerk.Server.Controllers
                 logger.Warn($"Template file not found: {fileName}");
                 return NotFound($"Template file not found: {fileName}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.Error(ex, $"Error getting template file content for project {projectId}");
                 return StatusCode(500, "Failed to get template file content");

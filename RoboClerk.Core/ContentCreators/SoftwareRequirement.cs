@@ -8,6 +8,12 @@ namespace RoboClerk.ContentCreators
     {
         protected override string RequirementTypeName => "Software";
 
+        public SoftwareRequirement(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public SoftwareRequirement(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {

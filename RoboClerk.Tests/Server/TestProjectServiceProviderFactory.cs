@@ -183,7 +183,13 @@ namespace RoboClerk.Tests.Server
             Assert.That(second.GetRequiredService<IFileProviderPlugin>(), Is.SameAs(files));
             Assert.That(second.GetRequiredService<IPluginLoader>(), Is.SameAs(plugins));
             Assert.That(second.GetRequiredService<IConfiguration>(), Is.SameAs(changed));
-            Assert.That(second.GetRequiredService<ITraceabilityAnalysis>(), Is.Not.SameAs(first.GetRequiredService<ITraceabilityAnalysis>()));
+            using var originalScope = first.CreateScope();
+            using var nextScope = second.CreateScope();
+            using var concurrentScope = second.CreateScope();
+            var analysis = nextScope.ServiceProvider.GetRequiredService<ITraceabilityAnalysis>();
+            Assert.That(analysis, Is.Not.SameAs(originalScope.ServiceProvider.GetRequiredService<ITraceabilityAnalysis>()));
+            Assert.That(analysis, Is.Not.SameAs(concurrentScope.ServiceProvider.GetRequiredService<ITraceabilityAnalysis>()));
+            Assert.Throws<InvalidOperationException>(() => second.GetRequiredService<ITraceabilityAnalysis>());
             Assert.That(second.GetRequiredService<TemplateService>(), Is.Not.SameAs(first.GetRequiredService<TemplateService>()));
             Assert.That(second.GetRequiredService<DocumentProcessingService>(),
                 Is.Not.SameAs(first.GetRequiredService<DocumentProcessingService>()));
@@ -205,7 +211,8 @@ namespace RoboClerk.Tests.Server
             var configuration = LoadConfiguration(GetValidProjectConfig().Replace("DataSourcePlugin = []", "DataSourcePlugin = [\"TestSource\"]"));
 
             using var services = CreateServices(configuration);
-            var creators = services.GetRequiredService<IContentCreatorFactory>();
+            using var scope = services.CreateScope();
+            var creators = scope.ServiceProvider.GetRequiredService<IContentCreatorFactory>();
             source.DidNotReceive().InitializePlugin(Arg.Any<IConfiguration>());
 
             creators.CreateContentCreator(DataSource.Config);
@@ -223,7 +230,8 @@ namespace RoboClerk.Tests.Server
         public void Create_ResolvesTransientKrokiDiagram()
         {
             using var services = CreateServices(LoadConfiguration(GetValidProjectConfig()));
-            var creators = services.GetRequiredService<IContentCreatorFactory>();
+            using var scope = services.CreateScope();
+            var creators = scope.ServiceProvider.GetRequiredService<IContentCreatorFactory>();
 
             var diagram = creators.CreateContentCreator(DataSource.Web, "KrokiDiagram");
 

@@ -51,7 +51,9 @@ namespace RoboClerk.ContentCreators
         {
             if (tag.HasParameter("ID"))
             {
-                Item item = data.GetItem(tag.GetParameterOrDefault("ID"));
+                Item item = analysis is Core.Calculations.CalculationTraceAnalysis calculation
+                    ? calculation.ResolveExplicit(tag)
+                    : data.GetItem(tag.GetParameterOrDefault("ID"));
                 string result = $"({tag.GetParameterOrDefault("ID")})";
                 if (item != null && item.HasLink)
                 {

@@ -37,5 +37,12 @@ namespace RoboClerk
 
         [JsonInclude]
         public List<TestStep> TestCaseSteps { get; private set; } = new();
+
+        internal override LinkedItem CopyForCalculation()
+        {
+            var copy = (EliminatedSoftwareSystemTestItem)base.CopyForCalculation();
+            copy.TestCaseSteps = TestCaseSteps.Select(step => new TestStep(step.Step, step.Action, step.ExpectedResult)).ToList();
+            return copy;
+        }
     }
 }

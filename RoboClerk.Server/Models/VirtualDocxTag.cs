@@ -15,8 +15,9 @@ namespace RoboClerk.Server.Models
     {
         private readonly string virtualContentControlId;
 
-        public VirtualDocxTag(string contentControlId, string roboclerkTag, IConfiguration? configuration = null)
-            : base(CreateVirtualContentControl(contentControlId, roboclerkTag), configuration)
+        public VirtualDocxTag(string contentControlId, string roboclerkTag, IConfiguration? configuration = null,
+            string? originalSource = null)
+            : base(CreateVirtualContentControl(contentControlId, roboclerkTag, originalSource), configuration)
         {
             virtualContentControlId = contentControlId;
         }
@@ -25,14 +26,16 @@ namespace RoboClerk.Server.Models
         /// Creates a minimal SDT element that serves as a placeholder for OpenXML generation
         /// without affecting any actual document structure.
         /// </summary>
-        private static SdtElement CreateVirtualContentControl(string contentControlId, string roboclerkTag)
+        private static SdtElement CreateVirtualContentControl(string contentControlId, string roboclerkTag, string? originalSource)
         {
             // Parse the content control ID to int, defaulting to a hash if not numeric
             int numericId;
-            if (!int.TryParse(contentControlId, out numericId))
+            if (uint.TryParse(contentControlId, out var unsigned))
+                numericId = unchecked((int)unsigned);
+            else if (!int.TryParse(contentControlId, out numericId))
             {
-                // Generate a deterministic hash for non-numeric IDs
-                numericId = Math.Abs(contentControlId.GetHashCode());
+                int hash = contentControlId.GetHashCode();
+                numericId = hash == int.MinValue ? int.MaxValue : Math.Abs(hash);
             }
 
             // Create a minimal SDT element structure
@@ -41,7 +44,10 @@ namespace RoboClerk.Server.Models
             properties.Append(new SdtId() { Val = numericId });
             properties.Append(new Tag() { Val = roboclerkTag }); // Will be overridden by property setting
             sdt.Append(properties);
-            sdt.Append(new SdtContentBlock());
+            var content = new SdtContentBlock();
+            if (originalSource != null)
+                content.Append(new Paragraph(new Run(new Text(originalSource))));
+            sdt.Append(content);
             
             return sdt;
         }

@@ -13,6 +13,24 @@ namespace RoboClerk.ContentCreators
         protected readonly ITraceabilityAnalysis analysis;
         protected readonly IDataSources data;
         protected readonly IConfiguration configuration;
+        protected IItemTemplateResolver? ItemTemplates { get; init; }
+        private Dictionary<string, ItemTemplateRenderer>? standaloneTemplates;
+
+        protected ItemTemplateRenderer GetItemTemplate(string stem)
+        {
+            if (ItemTemplates != null)
+                return ItemTemplates.Resolve(stem);
+
+            // Preserve direct construction for existing callers providing only IDataSources.
+            var path = ItemTemplatePaths.Relative(configuration.OutputFormat, stem);
+            standaloneTemplates ??= new(StringComparer.Ordinal);
+            if (!standaloneTemplates.TryGetValue(path, out var renderer))
+            {
+                renderer = new ItemTemplateRenderer(CompiledItemTemplate.Compile(data.GetTemplateFile(path), path));
+                standaloneTemplates.Add(path, renderer);
+            }
+            return renderer;
+        }
 
         public ContentCreatorBase(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration configuration)
         {
@@ -78,7 +96,9 @@ namespace RoboClerk.ContentCreators
         {
             foreach (var trace in dataShare.Traces)
             {
-                var item = data.GetItem(trace);
+                var item = analysis is Core.Calculations.CalculationTraceAnalysis calculation
+                    ? calculation.ResolveItem(trace)
+                    : data.GetItem(trace);
                 if (item != null)
                 {
                     TraceEntity sourceTE = analysis.GetTraceEntityForID(item.ItemType);

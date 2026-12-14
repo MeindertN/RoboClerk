@@ -10,6 +10,20 @@ namespace RoboClerk.Server.Services.Documents
     {
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
 
+        // Configuration is immutable for this project's lifetime. Resolve logical IDs by full
+        // configured path so equally named files in subdirectories cannot shadow one another.
+        private readonly Lazy<Dictionary<string, DocumentConfig>> bindings = new(() =>
+            GetDocxDocuments(configuration).ToDictionary(
+                doc => ProjectPaths.NormalizePath(fileProvider.Combine(configuration.TemplateDir, doc.DocumentTemplate)),
+                StringComparer.OrdinalIgnoreCase));
+
+        internal void ValidateBindings()
+        {
+            var documents = bindings.Value.Values;
+            if (documents.Select(doc => doc.RoboClerkID).Distinct().Count() != documents.Count)
+                throw new InvalidDataException("Each Word document must have a distinct RoboClerk ID.");
+        }
+
         private static bool IsDocx(string fileName) =>
             fileName.EndsWith(".docx", StringComparison.OrdinalIgnoreCase);
 
@@ -20,7 +34,8 @@ namespace RoboClerk.Server.Services.Documents
         public byte[] ReadConfiguredTemplate(DocumentConfig document) =>
             fileProvider.ReadAllBytes(fileProvider.Combine(configuration.TemplateDir, document.DocumentTemplate));
 
-        public async Task<byte[]> GetTemplateFileContentAsync(string fileName)
+        public async Task<byte[]> GetTemplateFileContentAsync(string fileName, string? projectRevision = null,
+            CancellationToken token = default)
         {
             if (string.IsNullOrEmpty(fileName))
                 throw new ArgumentException("Filename cannot be empty");
@@ -32,6 +47,23 @@ namespace RoboClerk.Server.Services.Documents
             try
             {
                 var path = fileProvider.Combine(configuration.TemplateDir, fileName);
+                if (projectRevision != null && fileProvider is IVersionedFileProvider versioned)
+                {
+                    var before = await versioned.GetVersionAsync(path, token);
+                    var bytes = await versioned.ReadBytesAsync(path, token);
+                    bool stable;
+                    if (before != null)
+                        stable = before == await versioned.GetVersionAsync(path, token);
+                    else
+                    {
+                        var after = await versioned.ReadBytesAsync(path, token);
+                        stable = bytes.AsSpan().SequenceEqual(after);
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (!stable)
+                        throw new RenderConflictException($"Template '{fileName}' changed during download. Refresh again.", projectRevision);
+                    return bytes;
+                }
                 if (!fileProvider.FileExists(path))
                     throw new FileNotFoundException($"Template file not found: {fileName}");
 
@@ -44,24 +76,23 @@ namespace RoboClerk.Server.Services.Documents
             }
         }
 
-        /// <summary>Tag requests identify a configured document directly in the template directory.</summary>
+        /// <summary>Tag requests identify a configured document by its full location.</summary>
         public (DocumentConfig? Document, string? Error) ResolveDocument(string documentPath)
         {
             var fileName = fileProvider.GetFileName(documentPath);
             if (string.IsNullOrEmpty(fileName))
                 return (null, "Invalid document path: could not extract filename");
 
+            var path = ProjectPaths.NormalizePath(documentPath);
+            if (bindings.Value.TryGetValue(path, out var document))
+                return (document, null);
+
             var expected = ProjectPaths.NormalizePath(configuration.TemplateDir);
             var actual = ProjectPaths.NormalizePath(fileProvider.GetDirectoryName(documentPath));
             if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
                 return (null, $"Document '{fileName}' is not in the template directory. Expected: '{expected}', Found: '{actual}'");
 
-            var document = GetDocxDocuments(configuration).FirstOrDefault(candidate =>
-                string.Equals(fileProvider.GetFileName(candidate.DocumentTemplate), fileName, StringComparison.OrdinalIgnoreCase));
-            if (document == null)
-                return (null, $"Document '{fileName}' not found in project configuration");
-
-            return (document, null);
+            return (null, $"Document '{fileName}' not found in project configuration");
         }
 
         public AvailableTemplateFilesResult GetAvailableTemplateFiles(bool includeConfiguredTemplates = false)

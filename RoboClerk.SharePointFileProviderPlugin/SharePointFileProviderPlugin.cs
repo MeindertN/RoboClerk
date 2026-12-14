@@ -16,7 +16,7 @@ namespace RoboClerk.SharePointFileProvider
     /// SharePoint file provider plugin that provides access to SharePoint Online document libraries
     /// using Microsoft Graph SDK with OAuth2 authentication.
     /// </summary>
-    public class SharePointFileProviderPlugin : FileProviderPluginBase, IDisposable
+    public class SharePointFileProviderPlugin : FileProviderPluginBase, IVersionedFileProvider, IDisposable
     {
         private string siteUrl = string.Empty;
         private string clientId = string.Empty;
@@ -200,23 +200,44 @@ namespace RoboClerk.SharePointFileProvider
             return await Task.Run(() => ReadLines(path));
         }
 
-        public override byte[] ReadAllBytes(string path)
+        public override byte[] ReadAllBytes(string path) =>
+            ReadBytesAsync(path, CancellationToken.None).GetAwaiter().GetResult();
+
+        public override Task<byte[]> ReadAllBytesAsync(string path) =>
+            ReadBytesAsync(path, CancellationToken.None);
+
+        public async Task<byte[]> ReadBytesAsync(string path, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ValidatePath(path);
             try
             {
-                return GetFileContentAsync(path).Result;
+                return await GetFileContentAsync(path, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (ApiException ex) when (ex.ResponseStatusCode == 404)
             {
-                logger.Error($"Failed to read file: {path}", ex);
-                throw new FileNotFoundException($"File not found or cannot be read: {path}", ex);
+                throw new FileNotFoundException($"SharePoint file not found: {path}", path, ex);
             }
         }
 
-        public override async Task<byte[]> ReadAllBytesAsync(string path)
+        public async Task<string?> GetVersionAsync(string path, CancellationToken cancellationToken)
         {
-            return await Task.Run(() => ReadAllBytes(path));
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidatePath(path);
+            try
+            {
+                var entry = await Client.Drives[driveId].Root.ItemWithPath(NormalizeGraphPath(path))
+                    .GetAsync(request => request.QueryParameters.Select = ["id", "eTag"],
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                // The same file name can be reused after deletion. A token needs both the
+                // drive item's identity and its revision, otherwise the caller verifies bytes.
+                return string.IsNullOrWhiteSpace(entry?.Id) || string.IsNullOrWhiteSpace(entry.ETag)
+                    ? null : $"{entry.Id}/{entry.ETag}";
+            }
+            catch (ApiException ex) when (ex.ResponseStatusCode == 404)
+            {
+                throw new FileNotFoundException($"SharePoint file not found: {path}", path, ex);
+            }
         }
 
         public override void WriteAllText(string path, string contents)
@@ -562,16 +583,24 @@ namespace RoboClerk.SharePointFileProvider
             }
         }
 
-        private async Task<byte[]> GetFileContentAsync(string path)
+        private string NormalizeGraphPath(string path)
         {
-            var normalizedPath = path.TrimStart('/').TrimEnd('/');
-            using var content = await Client.Drives[driveId].Root.ItemWithPath(normalizedPath).Content.GetAsync();
+            var normalized = path.Replace('\\', '/');
+            if (normalized.StartsWith(GetPathPrefix(), StringComparison.OrdinalIgnoreCase))
+                normalized = normalized[GetPathPrefix().Length..];
+            return string.Join("/", normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(part => part != "."));
+        }
+
+        private async Task<byte[]> GetFileContentAsync(string path, CancellationToken cancellationToken = default)
+        {
+            using var content = await Client.Drives[driveId].Root.ItemWithPath(NormalizeGraphPath(path))
+                .Content.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             if (content == null)
             {
                 return Array.Empty<byte>();
             }
             using var memoryStream = new MemoryStream();
-            await content.CopyToAsync(memoryStream);
+            await content.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
             return memoryStream.ToArray();
         }
 

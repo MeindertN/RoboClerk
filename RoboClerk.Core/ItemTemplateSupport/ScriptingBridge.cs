@@ -1,5 +1,6 @@
 ﻿using RoboClerk.Core;
 using RoboClerk.Core.Configuration;
+using RoboClerk.Core.Calculations;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,12 +16,13 @@ namespace RoboClerk
         private IConfiguration configuration = null!;
         private List<string> traces = new List<string>();
         private List<T> items = new List<T>();
+        private T item = default!;
         private IRoboClerkTag currentTag = null;
         private static NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
 
         public ScriptingBridge(IDataSources data, ITraceabilityAnalysis trace, TraceEntity sourceTraceEntity, IConfiguration config)
         {
-            this.data = data;
+            this.data = trace is CalculationTraceAnalysis calculation ? new ScriptDataSources(data, calculation) : data;
             analysis = trace;
             configuration = config;
             SourceTraceEntity = sourceTraceEntity;
@@ -29,7 +31,14 @@ namespace RoboClerk
         /// <summary>
         /// The item that needs to be rendered in the documentation. 
         /// </summary>
-        public T Item { get; set; } = default!;
+        public T Item
+        {
+            get => item;
+            set => item = ForScript(value);
+        }
+
+        private T ForScript(T value) =>
+            data is ScriptDataSources sources && value is LinkedItem linked ? (T)(Item)sources.Copy(linked) : value;
 
         /// <summary>
         /// The items that need to be rendered in the documentation (empty if there is only a single item). 
@@ -37,7 +46,7 @@ namespace RoboClerk
         public IEnumerable<T> Items
         {
             get { return items; }
-            set { items = value.ToList(); }
+            set { items = value.Select(ForScript).ToList(); }
         }
 
         /// <summary>
@@ -160,13 +169,22 @@ namespace RoboClerk
             var linkedItems = li.LinkedItems.Where(x => x.LinkType == linkType);
             foreach (var item in linkedItems)
             {
-                var linkedItem = (LinkedItem)data.GetItem(item.TargetID);
+                var linkedItem = (LinkedItem)ResolveLink(li, item);
                 if (linkedItem != null)
                 {
                     results.Add(linkedItem);
                 }
             }
             return results;
+        }
+
+        private Item? ResolveLink(LinkedItem source, ItemLink link)
+        {
+            try { return data.GetItem(link.TargetID); }
+            catch (TagFailure ex) when (ex.Issue.Code == "trace.ambiguousTarget")
+            {
+                throw new TagFailure(ex.Message, TagIssues.LinkedItem(source.ItemID, link.TargetID, link.LinkType, true), ex);
+            }
         }
 
         /// <summary>
@@ -191,7 +209,7 @@ namespace RoboClerk
                     {
                         field.Append(" / ");
                     }
-                    var linkedItem = data.GetItem(item.TargetID);
+                    var linkedItem = ResolveLink(li, item);
                     if (linkedItem != null)
                     {
                         AddTrace(linkedItem.ItemID);
@@ -204,7 +222,10 @@ namespace RoboClerk
                     else
                     {
                         logger.Error($"Item with ID {li.ItemID} has a trace link to item with ID {item.TargetID} but that item does not exist.");
-                        throw new System.Exception("Item with invalid trace link encountered.");
+                        const string diagnostic = "Item with invalid trace link encountered.";
+                        if (analysis is CalculationTraceAnalysis)
+                            throw new TagFailure(diagnostic, TagIssues.LinkedItem(li.ItemID, item.TargetID, linkType, false));
+                        throw new System.Exception(diagnostic);
                     }
                 }
                 return field.ToString();

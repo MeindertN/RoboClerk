@@ -1,78 +1,50 @@
-﻿using System.Collections.Generic;
-using System.Text;
+namespace RoboClerk;
 
-namespace RoboClerk
+internal readonly record struct TemplateLocation(int Line, int Column)
 {
-    internal class ItemTemplateParser
+    public static TemplateLocation At(string text, int offset)
     {
-        private (string, int, int) startSegment = (string.Empty, -1, -1);
-        private List<(string, int, int)> segments = new List<(string, int, int)>();
+        var prefix = text.AsSpan(0, offset);
+        return new TemplateLocation(1 + prefix.Count('\n'), offset - prefix.LastIndexOf('\n'));
+    }
 
-        public ItemTemplateParser(string itemTemplate)
+    public override string ToString() => $"({Line},{Column})";
+}
+
+internal readonly record struct TemplateSegment(string Code, int Start, int End, TemplateLocation Location);
+
+internal sealed class ItemTemplateParser
+{
+    public TemplateSegment? StartSegment { get; }
+    public List<TemplateSegment> Segments { get; } = [];
+
+    public ItemTemplateParser(string content, string path)
+    {
+        const string prefix = "[csx:";
+        int cursor = 0;
+        int start;
+        while ((start = content.IndexOf(prefix, cursor, StringComparison.Ordinal)) >= 0)
         {
-            Parse(itemTemplate);
-        }
-
-        public (string, int, int) StartSegment { get { return startSegment; } }
-
-        public IEnumerable<(string, int, int)> Segments { get { return segments; } }
-
-        private void Parse(string itemTemplate)
-        {
-            segments.Clear();
-            int nrOfOpenBrackets = 0;
-            bool insideTag = false;
-            int segmentStart = 0;
-            int segmentEnd = 0;
-            StringBuilder segment = new StringBuilder();
-            for (int i = 0; i < itemTemplate.Length; i++)
+            int codeStart = start + prefix.Length;
+            int depth = 1;
+            cursor = codeStart;
+            while (cursor < content.Length && depth > 0)
             {
-                if (insideTag)
+                switch (content[cursor++])
                 {
-                    if (itemTemplate[i] == '[')
-                    {
-                        nrOfOpenBrackets++;
-                    }
-                    else if (itemTemplate[i] == ']')
-                    {
-                        nrOfOpenBrackets--;
-                    }
-                    if (nrOfOpenBrackets == 0)
-                    {
-                        segmentEnd = i;
-                        insideTag = false;
-                        if (startSegment.Item2 < 0)
-                        {
-                            startSegment = (segment.ToString(), segmentStart, segmentEnd + 1); //+1 to include ]
-                        }
-                        else
-                        {
-                            //reverse the order which makes inserting the final evaluated results easier
-                            segments.Insert(0, (segment.ToString(), segmentStart, segmentEnd + 1));
-                        }
-                    }
-                    else
-                    {
-                        segment.Append(itemTemplate[i]);
-                    }
-                }
-                else
-                {
-                    if (itemTemplate[i] == '[')
-                    {
-                        if (i + 5 < itemTemplate.Length && itemTemplate.Substring(i, 5) == "[csx:")
-                        {
-                            segment.Clear();
-                            insideTag = true;
-                            segmentStart = i;
-                            segmentEnd = i + 5;
-                            i += 4;
-                            nrOfOpenBrackets = 1;
-                            continue;
-                        }
-                    }
+                    case '[': depth++; break;
+                    case ']': depth--; break;
                 }
             }
+            if (depth != 0)
+                throw new FormatException($"{path}{TemplateLocation.At(content, start)}: Unterminated [csx: block.");
+
+            var segment = new TemplateSegment(content[codeStart..(cursor - 1)], start, cursor,
+                TemplateLocation.At(content, codeStart));
+            if (StartSegment == null)
+                StartSegment = segment;
+            else
+                Segments.Add(segment);
         }
     }
 }

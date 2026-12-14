@@ -6,7 +6,7 @@ namespace RoboClerk.Core
     /// <summary>Renders document templates and individual content controls using the project's creators.</summary>
     public sealed class TagRenderingService(IContentCreatorFactory creators)
     {
-        private const int MaxNestedPasses = 5;
+        internal const int MaxNestedPasses = 5;
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
 
         public void RenderDocument(IDocument document, DocumentConfig config)

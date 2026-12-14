@@ -117,7 +117,7 @@
 	</Target>
 	<Target Name="GenerateDependenciesList" BeforeTargets="Start" AfterTargets="Build">
 		<!-- get list of dependencies-->
-		<Exec Command="dotnet list package &gt; dependencies.txt" WorkingDirectory="$(ProjectDir)/.." />
+		<Exec Command="dotnet list package --no-restore &gt; dependencies.txt" WorkingDirectory="$(ProjectDir)/.." />
 	</Target>
 	<ItemGroup>
 		<AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">

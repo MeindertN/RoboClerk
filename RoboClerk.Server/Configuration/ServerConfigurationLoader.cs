@@ -89,6 +89,7 @@ namespace RoboClerk.Server.Configuration
             if (tomlModel.TryGetValue("API", out var apiObj) && apiObj is TomlTable apiTable)
             {
                 settings.BasePath = GetValue(apiTable, "BasePath", settings.BasePath);
+                settings.EnableDocumentRender = GetValue(apiTable, "EnableDocumentRender", settings.EnableDocumentRender);
                 settings.EnableSwaggerInProduction = GetValue(apiTable, "EnableSwaggerInProduction", settings.EnableSwaggerInProduction);
                 settings.SwaggerRoutePrefix = GetValue(apiTable, "SwaggerRoutePrefix", settings.SwaggerRoutePrefix);
                 settings.MaxRequestBodySize = GetValue(apiTable, "MaxRequestBodySize", settings.MaxRequestBodySize);
@@ -373,6 +374,9 @@ namespace RoboClerk.Server.Configuration
             {
                 case "basepath":
                     settings.BasePath = value;
+                    break;
+                case "enabledocumentrender":
+                    if (bool.TryParse(value, out var enableRender)) settings.EnableDocumentRender = enableRender;
                     break;
                 case "enableswaggerinproduction":
                     if (bool.TryParse(value, out var enableSwagger)) settings.EnableSwaggerInProduction = enableSwagger;

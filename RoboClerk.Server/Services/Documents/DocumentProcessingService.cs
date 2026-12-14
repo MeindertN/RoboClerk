@@ -7,10 +7,12 @@ using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
 
 namespace RoboClerk.Server.Services.Documents
 {
+    internal delegate void PrepareDocument(DocxDocument document, DocumentConfig config);
+
     /// <summary>Owns the DOCX templates loaded for one version of a project's configuration.</summary>
     internal sealed class DocumentProcessingService(
         IConfiguration configuration, TemplateService templates, DocumentContentControlManager controls,
-        Lazy<TagRenderingService> renderer) : IDisposable
+        PrepareDocument prepare) : IDisposable
     {
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
         private readonly ConcurrentDictionary<string, DocxDocument> documents = new();
@@ -29,16 +31,17 @@ namespace RoboClerk.Server.Services.Documents
             }
         }
 
-        public void LoadForRefresh(bool processTags)
+        public void LoadForRefresh(bool processTags, bool requireComplete = false)
         {
-            // An unavailable template can be retried individually. A failed data source affects the entire project.
+            // A best-effort refresh of an existing cache can retry individual files.
+            // Publishing a replacement project requires every configured file.
             foreach (var document in TemplateService.GetDocxDocuments(configuration))
             {
                 try
                 {
                     LoadAndCache(document, processTags);
                 }
-                catch (Exception ex) when (ex is not DataSourceInitializationException)
+                catch (Exception ex) when (!requireComplete && ex is not DataSourceInitializationException)
                 {
                     logger.Warn(ex, "Could not refresh document {DocumentId}", document.RoboClerkID);
                 }
@@ -105,7 +108,7 @@ namespace RoboClerk.Server.Services.Documents
             {
                 document.FromStream(template);
                 if (processTags)
-                    renderer.Value.RenderDocument(document, config);
+                    prepare(document, config.ForCalculation());
 
                 return document;
             }

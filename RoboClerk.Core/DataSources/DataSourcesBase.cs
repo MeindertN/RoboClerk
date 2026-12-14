@@ -1,4 +1,4 @@
-﻿using RoboClerk.Core.Configuration;
+using RoboClerk.Core.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -301,7 +301,7 @@ namespace RoboClerk
             return fileSystem.ReadAllText(fileSystem.Combine([configuration.TemplateDir, fileName]));
         }
 
-        public Stream GetFileStreamFromTemplateDir(string fileName)
+        public virtual Stream GetFileStreamFromTemplateDir(string fileName)
         {
             var stream = fileSystem.OpenRead(fileSystem.Combine([configuration.TemplateDir, fileName]));
             return stream;

@@ -8,6 +8,12 @@ namespace RoboClerk.ContentCreators
 {
     public class UnitTest : MultiItemContentCreator
     {
+        public UnitTest(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public UnitTest(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {
@@ -201,7 +207,6 @@ namespace RoboClerk.ContentCreators
         protected override string GenerateContent(IRoboClerkTag tag, List<LinkedItem> items, TraceEntity sourceTE, TraceEntity docTE)
         {
             var dataShare = CreateScriptingBridge(tag, sourceTE);
-            var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
             if (tag.HasParameter("CHECKRESULTS") && tag.GetParameterOrDefault("CHECKRESULTS").ToUpper() == "TRUE")
             {
                 //this will go over all unit test results (if available) and prints a summary statement or a list of found issues.
@@ -211,34 +216,14 @@ namespace RoboClerk.ContentCreators
             {
                 //this will print a brief list of all soups and versions that Roboclerk knows about
                 dataShare.Items = items;
-                var briefFileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/UnitTest_brief.{extension}";
-                ItemTemplateRenderer renderer;
-                if (ItemTemplateRenderer.ExistsInCache(briefFileIdentifier))
-                {
-                    renderer = ItemTemplateRenderer.FromCachedTemplate(briefFileIdentifier);
-                }
-                else
-                {
-                    var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/UnitTest_brief.{extension}");
-                    renderer = ItemTemplateRenderer.FromString(file, briefFileIdentifier);
-                }
+                var renderer = GetItemTemplate("UnitTest_brief");
                 var result = renderer.RenderItemTemplate(dataShare);
                 ProcessTraces(docTE, dataShare);
                 return result;
             }
             else
             {
-                var fileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/UnitTest.{extension}";
-                ItemTemplateRenderer renderer;
-                if (ItemTemplateRenderer.ExistsInCache(fileIdentifier))
-                {
-                    renderer = ItemTemplateRenderer.FromCachedTemplate(fileIdentifier);
-                }
-                else
-                {
-                    var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/UnitTest.{extension}");
-                    renderer = ItemTemplateRenderer.FromString(file, fileIdentifier);
-                }
+                var renderer = GetItemTemplate("UnitTest");
                 StringBuilder output = new StringBuilder();
                 int count = items.Count;
                 int index = 0;

@@ -37,6 +37,8 @@ namespace RoboClerk.Server.Models
     
     public record ProjectLoadResult
     {
+        public string? ProjectRevision { get; init; }
+        public string[] Capabilities { get; init; } = [];
         public bool Success { get; init; }
         public string? Error { get; init; }
         public string? ProjectId { get; init; }
@@ -67,6 +69,7 @@ namespace RoboClerk.Server.Models
         
     public record RefreshResult
     {
+        public string? ProjectRevision { get; init; }
         public bool Success { get; init; }
         public string? Error { get; init; }
     }
@@ -74,6 +77,7 @@ namespace RoboClerk.Server.Models
     // Configuration management models
     public record ConfigurationUpdateResult
     {
+        public string? ProjectRevision { get; init; }
         public bool Success { get; init; }
         public string? Error { get; init; }
         public List<string> UpdatedKeys { get; init; } = new();

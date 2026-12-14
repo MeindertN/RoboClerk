@@ -14,6 +14,9 @@ namespace RoboClerk
         [Option('o', "options", Required = false, HelpText = "Space-separated configuration overrides, for example --options \"Redmine.Risk.fields.failure_mode=Description\"")]
         public IEnumerable<string> ConfigurationOptions { get; set; }
 
+        [Option("precompile-templates", HelpText = "Compile local item templates for all available output formats, without generating documents.")]
+        public bool PrecompileTemplates { get; set; }
+
         [Option("preview-data-source", HelpText = "Preview a data source plugin without generating documents. For example, --preview-data-source RedmineSLMSPlugin --item 1234,1250")]
         public string PreviewDataSource { get; set; }
 

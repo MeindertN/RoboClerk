@@ -13,6 +13,14 @@ RoboClerk follows the "Documentation-as-code" philosophy, which means that docum
 
 RoboClerk uses templates to generate the documentation. These are in Asciidoc format to ensure that the generated documentation is consistent and follows a standardized format. These templates can be easily customized to meet the specific needs of each project and, because they are ascii files, are stored with the source code in version control, ensuring precise configuration management of the documentation. This means that teams can easily track changes to the documentation and roll back to earlier versions if necessary, just as they would with their code. 
 
+### RoboClerk 2.0 release notes for template authors
+
+**Item template expressions now run left to right.** The first `[csx:…]` block sets up each render. Every later expression runs once in reading order. Check custom scripts that share counters, record or read traces, mutate objects or can throw. The [item template guide](docs/item-templates.md) shows how to preserve a deliberate sequence and compare results.
+
+The CLI and server can run directly from source. To prepare an optional compiled set, run `RoboClerk --precompile-templates` against your local project. It generates one assembly per available format and prints the SHA-256 digest of the published manifest. The server pins its item templates at project load. Use **Refresh Project** after changing templates.
+
+For a server deployment, set `ROBOCLERK_TRUSTED_TEMPLATE_MANIFESTS` to the digest supplied by your trusted build. Missing, untrusted or incompatible assemblies fall back to the project's source. For a compiler rollback, set `ROBOCLERK_ITEM_TEMPLATE_ENGINE=Script` and restart the server, or pass `-o ItemTemplateEngine=Script` to a generation command. Both paths retain the new evaluation order. See [deployment, verification and rollback](docs/item-templates.md#deployment-and-rollback) for details.
+
 ## Highly Flexible
 
 RoboClerk utilizes the Asciidoc format, granting users access to its extensive features. This allows for the seamless incorporation of diagrams (e.g., PlantUML through [Kroki](https://kroki.io/)), images, tables, code snippets, cross-references, and more into the generated documentation, enhancing its overall quality and readability.

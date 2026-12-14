@@ -22,6 +22,8 @@ Environment = "Development"
 
 # API configuration
 [API]
+# Disable the Word batch endpoint and capability for a staged rollback.
+EnableDocumentRender = true
 # API base path prefix (e.g., "/api/v1", "/roboclerk")
 # Default: "" (empty, uses root)
 BasePath = ""

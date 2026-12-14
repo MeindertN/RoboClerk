@@ -74,7 +74,7 @@ namespace RoboClerk.Tests.Server
             provider.Combine(Arg.Any<string[]>()).Returns(call => string.Join("/", call.Arg<string[]>()));
             provider.FileExists(Arg.Any<string>()).Returns(true);
             provider.ReadAllText(Arg.Any<string>()).Returns(GetValidProjectConfig());
-            provider.ReadAllBytes(Arg.Any<string>()).Returns(CreateValidDocx());
+            provider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(CreateValidDocx());
             return provider;
         }
 
@@ -101,9 +101,9 @@ namespace RoboClerk.Tests.Server
         public async Task UnpublishedLease_RepeatedRelease_RejectsWaitersAndAllowsRetry()
         {
             using var store = new ProjectSessionStore();
-            var first = await store.AcquireAsync(Id, forLoad: true);
+            var first = await store.AcquireForLoadAsync(Id, request.SPDriveId, request.ProjectPath, explicitId: true);
             first.OwnSharePointProvider(files);
-            var waiting = store.AcquireAsync(Id, forLoad: true);
+            var waiting = store.AcquireForLoadAsync(Id, request.SPDriveId, request.ProjectPath, explicitId: true);
             Assert.Throws<ArgumentException>(() => _ = first.Project);
 
             first.Dispose();
@@ -111,7 +111,7 @@ namespace RoboClerk.Tests.Server
 
             await Assert.ThrowsAsync<ArgumentException>(() => waiting.WaitAsync(timeout));
             ((IDisposable)files).Received(1).Dispose();
-            using var retry = await store.AcquireAsync(Id, forLoad: true).WaitAsync(timeout);
+            using var retry = await store.AcquireForLoadAsync(Id, request.SPDriveId, request.ProjectPath, explicitId: true).WaitAsync(timeout);
             Assert.That(retry.IsActive, Is.True);
             Assert.That(retry.IsLoaded, Is.False);
         }
@@ -126,7 +126,7 @@ namespace RoboClerk.Tests.Server
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var resume = new ManualResetEventSlim();
             var template = CreateValidDocx();
-            files.ReadAllBytes(Arg.Any<string>()).Returns(_ =>
+            files.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(_ =>
             {
                 started.TrySetResult();
                 if (!resume.Wait(timeout))
@@ -155,7 +155,7 @@ namespace RoboClerk.Tests.Server
             Assert.That(results[1].Documents, Is.Not.SameAs(results[0].Documents));
             Assert.That(versions, Has.Count.EqualTo(1));
             factory.Received(1).CreateSharePointFileProvider(request);
-            files.Received(1).ReadAllBytes(Arg.Any<string>());
+            files.Received(1).ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx")));
         }
 
         [UnitTestAttribute(
@@ -234,7 +234,7 @@ namespace RoboClerk.Tests.Server
         [Test]
         public async Task LoadProjectAsync_TemplateReadFails_ReleasesPartialProject()
         {
-            files.ReadAllBytes(Arg.Any<string>()).Returns(_ => throw new IOException("Template offline"));
+            files.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(_ => throw new IOException("Template offline"));
 
             var result = await manager.LoadProjectAsync(request);
 
@@ -253,7 +253,7 @@ namespace RoboClerk.Tests.Server
         public async Task LoadProjectAsync_UnloadedDuringRead_DiscardsCandidate()
         {
             Task unload = null;
-            files.ReadAllBytes(Arg.Any<string>()).Returns(_ =>
+            files.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(_ =>
             {
                 unload = manager.UnloadProjectAsync(Id);
                 return CreateValidDocx();
@@ -277,7 +277,7 @@ namespace RoboClerk.Tests.Server
         {
             await LoadProject();
             Task unload = null;
-            files.ReadAllBytes(Arg.Any<string>()).Returns(_ =>
+            files.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(_ =>
             {
                 unload = manager.UnloadProjectAsync(Id);
                 return CreateValidDocx();
@@ -361,7 +361,7 @@ namespace RoboClerk.Tests.Server
         public async Task HostShutdown_ReleasesAllSessionsWhenTheirRequestsFinish()
         {
             await LoadProject();
-            var other = request with { ProjectIdentifier = "project-2" };
+            var other = request with { ProjectIdentifier = "project-2", SPDriveId = "drive2" };
             var otherFiles = CreateFiles();
             factory.CreateSharePointFileProvider(other).Returns(otherFiles);
             var loaded = await manager.LoadProjectAsync(other);

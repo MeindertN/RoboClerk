@@ -9,6 +9,15 @@ namespace RoboClerk
     {
         protected List<ItemLink> linkedItems = new List<ItemLink>();
 
+        // Server calculations expose these objects to template code. Copy the mutable
+        // parts so a script cannot alter another control's view of the loaded data.
+        internal virtual LinkedItem CopyForCalculation()
+        {
+            var copy = (LinkedItem)MemberwiseClone();
+            copy.linkedItems = linkedItems.Select(link => new ItemLink(link.TargetID, link.LinkType)).ToList();
+            return copy;
+        }
+
         [JsonInclude]
         public IEnumerable<ItemLink> LinkedItems
         {

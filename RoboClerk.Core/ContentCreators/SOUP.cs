@@ -8,6 +8,12 @@ namespace RoboClerk.ContentCreators
 {
     public class SOUP : MultiItemContentCreator
     {
+        public SOUP(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public SOUP(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {
@@ -197,22 +203,11 @@ namespace RoboClerk.ContentCreators
         protected override string GenerateContent(IRoboClerkTag tag, List<LinkedItem> items, TraceEntity sourceTE, TraceEntity docTE)
         {
             var dataShare = CreateScriptingBridge(tag, sourceTE);
-            var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
             if (tag.HasParameter("BRIEF") && tag.GetParameterOrDefault("BRIEF").ToUpper() == "TRUE")
             {
                 //this will print a brief list of all soups and versions that Roboclerk knows about
                 dataShare.Items = items;
-                var briefFileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/SOUP_brief.{extension}";
-                ItemTemplateRenderer renderer;
-                if (ItemTemplateRenderer.ExistsInCache(briefFileIdentifier))
-                {
-                    renderer = ItemTemplateRenderer.FromCachedTemplate(briefFileIdentifier);
-                }
-                else
-                {
-                    var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/SOUP_brief.{extension}");
-                    renderer = ItemTemplateRenderer.FromString(file, briefFileIdentifier);
-                }
+                var renderer = GetItemTemplate("SOUP_brief");
                 var result = renderer.RenderItemTemplate(dataShare);
                 ProcessTraces(docTE, dataShare);
                 return result;
@@ -225,17 +220,7 @@ namespace RoboClerk.ContentCreators
             }
             else
             {
-                var fileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/SOUP.{extension}";
-                ItemTemplateRenderer renderer;
-                if (ItemTemplateRenderer.ExistsInCache(fileIdentifier))
-                {
-                    renderer = ItemTemplateRenderer.FromCachedTemplate(fileIdentifier);
-                }
-                else
-                {
-                    var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/SOUP.{extension}");
-                    renderer = ItemTemplateRenderer.FromString(file, fileIdentifier);
-                }
+                var renderer = GetItemTemplate("SOUP");
                 StringBuilder output = new StringBuilder();
                 int count = items.Count;
                 int index = 0;

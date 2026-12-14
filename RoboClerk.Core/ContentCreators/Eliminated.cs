@@ -10,6 +10,12 @@ namespace RoboClerk.ContentCreators
 {
     public class Eliminated : MultiItemContentCreator
     {
+        public Eliminated(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public Eliminated(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {
@@ -148,22 +154,11 @@ namespace RoboClerk.ContentCreators
             // Cast to LinkedItem list since ScriptingBridge extends ScriptingBridge<LinkedItem>
             // and EliminatedLinkedItem inherits from LinkedItem
             dataShare.Items = eliminatedItems.Cast<LinkedItem>();
-            var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
-            var fileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/Eliminated.{extension}";
-            
-            // Check if compiled template already exists in cache
-            ItemTemplateRenderer renderer;
-            if (ItemTemplateRenderer.ExistsInCache(fileIdentifier))
-            {
-                renderer = ItemTemplateRenderer.FromCachedTemplate(fileIdentifier);
-            }
-            else
-            {
-                var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/Eliminated.{extension}");
-                renderer = ItemTemplateRenderer.FromString(file, fileIdentifier);
-            }
+            var renderer = GetItemTemplate("Eliminated");
             
             var result = renderer.RenderItemTemplate(dataShare);
+            if (analysis is Core.Calculations.CalculationTraceAnalysis)
+                ProcessTraces(docTE, dataShare);
             return result;
         }
     }

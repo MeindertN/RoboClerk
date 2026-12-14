@@ -1,4 +1,4 @@
-﻿using RoboClerk.Core.Configuration;
+using RoboClerk.Core.Configuration;
 using RoboClerk.Core;
 using System.Collections.Generic;
 using System.Linq;
@@ -63,7 +63,7 @@ namespace RoboClerk.ContentCreators
                             ExampleValue = "false"
                         }
                     },
-                    ExampleUsage = "@@Reference:SystemRequirementsSpec(ID=true,Title=true,Abbr=true)@@"
+                    ExampleUsage = "@@Ref:SystemRequirementsSpec(ID=true,Title=true,Abbr=true)@@"
                 }
             }
         };
@@ -86,6 +86,8 @@ namespace RoboClerk.ContentCreators
                 {
                     metadata.Tags.Add(new ContentCreatorTag(doc.DocumentTitle, $"Creates a reference to {doc.DocumentTitle}", "Reference")
                     {
+                        WireSource = "Ref",
+                        WireName = doc.RoboClerkID,
                         Category = "Cross-References",
                         Description = $"Creates a reference to the document '{doc.DocumentTitle}' ({doc.RoboClerkID}). " +
                             "Returns document properties based on specified parameters. " +
@@ -125,7 +127,7 @@ namespace RoboClerk.ContentCreators
                                 ExampleValue = "false"
                             }
                         },
-                        ExampleUsage = $"@@Reference:{doc.RoboClerkID}(ID=true,Title=true,Abbr=true)@@"
+                        ExampleUsage = $"@@Ref:{doc.RoboClerkID}(ID=true,Title=true,Abbr=true)@@"
                     });
                 }
             }
@@ -135,7 +137,11 @@ namespace RoboClerk.ContentCreators
 
         public override ContentCreatorMetadata GetMetadata() => GetMetadata(configuration);
 
-        public override string GetContent(IRoboClerkTag tag, DocumentConfig doc)
+        public override string GetContent(IRoboClerkTag tag, DocumentConfig doc) =>
+            Render(tag, doc, configuration, analysis);
+
+        internal static string Render(IRoboClerkTag tag, DocumentConfig doc,
+            IConfiguration configuration, ITraceabilityAnalysis analysis)
         {
             StringBuilder result = new StringBuilder();
             DocumentConfig? reference = null;

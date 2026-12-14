@@ -138,6 +138,9 @@ namespace RoboClerk
             var logger = LogManager.GetCurrentClassLogger();
             try
             {
+                if (options.PrecompileTemplates && options.PreviewRequested)
+                    throw new ArgumentException("--precompile-templates cannot be combined with data-source preview options.");
+
                 var fileSystem = new FileSystem();
                 var local = new LocalFileSystemPlugin(fileSystem);
                 string configDir = fileSystem.Path.Combine(AppContext.BaseDirectory, "RoboClerk_input", "RoboClerkConfig");
@@ -153,6 +156,9 @@ namespace RoboClerk
                     ? CreateSharePointProvider(general, new PluginLoader(fileSystem, local), logger)
                     : local;
                 var config = builder.WithProjectConfig(files, projectFile).Build();
+                if (options.PrecompileTemplates)
+                    return PrecompileTemplates(config, files);
+
                 var loader = new PluginLoader(fileSystem, files);
 
                 if (options.PreviewRequested)
@@ -181,11 +187,25 @@ namespace RoboClerk
             }
             finally
             {
-                if (logging.Configured && !options.PreviewRequested)
+                if (logging.Configured && !options.PreviewRequested && !options.PrecompileTemplates)
                     logging.WriteLogToFile();
                 else
                     LogManager.Shutdown();
             }
+        }
+
+        internal static int PrecompileTemplates(IConfiguration config, IFileProviderPlugin files)
+        {
+            using var services = new ServiceCollection()
+                .AddSingleton(config)
+                .AddSingleton(files)
+                .AddItemTemplates()
+                .BuildServiceProvider();
+            var result = services.GetRequiredService<ICompiledTemplateStore>().Publish();
+            Console.WriteLine($"Precompiled {result.TemplateCount} templates for {string.Join(", ", result.Formats)}.");
+            Console.WriteLine($"Published {result.Path}");
+            Console.WriteLine($"Manifest SHA-256 {result.Digest}");
+            return 0;
         }
 
         private static ServiceProvider CreateDocumentServices(IConfiguration config, IFileSystem fileSystem,
@@ -198,6 +218,7 @@ namespace RoboClerk
             services.AddSingleton(loader);
             services.AddSingleton<ITraceabilityAnalysis, TraceabilityAnalysis>();
             services.AddSingleton<IRoboClerkCore, RoboClerkTextCore>();
+            services.AddItemTemplates();
             RegisterContentCreators(services);
 
             string checkpoint = config.CheckpointConfig.CheckpointFile;

@@ -12,6 +12,13 @@ namespace RoboClerk
         private bool testCaseToUnitTest = false;
         private List<TestStep> testCaseSteps = new List<TestStep>();
 
+        internal override LinkedItem CopyForCalculation()
+        {
+            var copy = (SoftwareSystemTestItem)base.CopyForCalculation();
+            copy.testCaseSteps = testCaseSteps.Select(step => new TestStep(step.Step, step.Action, step.ExpectedResult)).ToList();
+            return copy;
+        }
+
         public SoftwareSystemTestItem()
         {
             type = "SoftwareSystemTest";

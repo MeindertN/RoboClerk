@@ -13,7 +13,7 @@ namespace RoboClerk.Core.FileProviders
     /// Each registered provider declares its own prefix (e.g., "sp://" for SharePoint).
     /// Paths without a prefix are routed to the default (local) file provider.
     /// </summary>
-    public class SmartFileProviderPlugin : IFileProviderPlugin
+    public class SmartFileProviderPlugin : IFileProviderPlugin, IVersionedFileProvider
     {
         private readonly IFileProviderPlugin defaultProvider;
         private readonly Dictionary<string, IFileProviderPlugin> prefixProviders = new();
@@ -110,6 +110,24 @@ namespace RoboClerk.Core.FileProviders
         }
 
         // IFileProviderPlugin implementation - all methods route through RouteRequest
+
+        public Task<string?> GetVersionAsync(string path, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (provider, actualPath) = RouteRequest(path);
+            return provider is IVersionedFileProvider versioned
+                ? versioned.GetVersionAsync(actualPath, cancellationToken)
+                : Task.FromResult<string?>(null);
+        }
+
+        public Task<byte[]> ReadBytesAsync(string path, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (provider, actualPath) = RouteRequest(path);
+            return provider is IVersionedFileProvider versioned
+                ? versioned.ReadBytesAsync(actualPath, cancellationToken)
+                : Task.FromResult(provider.ReadAllBytes(actualPath));
+        }
 
         public bool FileExists(string path)
         {

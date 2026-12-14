@@ -45,19 +45,24 @@ namespace RoboClerk.Tests.Server
             var renderer = new Lazy<TagRenderingService>(() => new TagRenderingService(creators));
             var templates = new TemplateService(config, files);
             controls = new DocumentContentControlManager();
-            documents = new DocumentProcessingService(config, templates, controls, renderer);
-            word = new WordContentControlService(config, templates, documents, controls, renderer);
+            documents = new DocumentProcessingService(config, templates, controls, renderer.Value.RenderDocument);
+            word = new WordContentControlService(config, templates, documents, controls, (request, id, source) =>
+            {
+                var tag = new VirtualDocxTag(request.ContentControlId, request.RoboClerkTag, config, source);
+                renderer.Value.RenderControl(tag, config.Documents.Find(document => document.RoboClerkID == id));
+                return System.Threading.Tasks.Task.FromResult(tag.Contents);
+            });
         }
 
         [TearDown]
         public void TearDown() => documents.Clear();
 
-        private TagContentResult Render(string definition) => word.Render(new RoboClerkContentControlTagRequest
+        private TagContentResult Render(string definition) => word.RenderAsync(new RoboClerkContentControlTagRequest
         {
             DocumentId = Path,
             ContentControlId = "12345",
             RoboClerkTag = definition
-        });
+        }).GetAwaiter().GetResult();
 
         [UnitTestAttribute(
             Identifier = "a25756b1-b72e-4cb5-8231-f8c590ec0d0f",

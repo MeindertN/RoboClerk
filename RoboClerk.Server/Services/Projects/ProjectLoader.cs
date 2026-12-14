@@ -18,7 +18,8 @@ namespace RoboClerk.Server.Services.Projects
             {
                 var configPath = ProjectPaths.GetInitialConfigurationPath(request.ProjectPath);
                 var projectId = request.ProjectIdentifier ?? ProjectPaths.GenerateProjectIdentifier(request.SPDriveId, configPath);
-                using var lease = await sessions.AcquireAsync(projectId, forLoad: true);
+                using var lease = await sessions.AcquireForLoadAsync(projectId, request.SPDriveId, request.ProjectPath,
+                    request.ProjectIdentifier != null);
                 return Load(lease, request, configPath);
             }
             catch (DataSourceInitializationException ex)
@@ -41,6 +42,8 @@ namespace RoboClerk.Server.Services.Projects
                 {
                     Success = true,
                     ProjectId = lease.ProjectId,
+                    Capabilities = ["documentRenderV1", "tagIssuesV1"],
+                    ProjectRevision = project.Revision.Current,
                     ProjectName = project.Settings.ProjectName,
                     LastUpdated = project.LastUpdated,
                     Documents = TemplateService.GetDocxDocuments(project.Settings).Select(ToDocumentInfo).ToList()
@@ -78,6 +81,8 @@ namespace RoboClerk.Server.Services.Projects
             {
                 Success = true,
                 ProjectId = lease.ProjectId,
+                Capabilities = ["documentRenderV1", "tagIssuesV1"],
+                ProjectRevision = lease.Project.Revision.Current,
                 ProjectName = configuration.ProjectName,
                 Documents = documents.Select(ToDocumentInfo).ToList()
             };
@@ -96,15 +101,20 @@ namespace RoboClerk.Server.Services.Projects
             {
                 var project = lease.Project;
                 var configuration = project.Configuration.Reload();
+                if (!TemplateService.GetDocxDocuments(configuration).Any())
+                    throw new InvalidOperationException("No DOCX documents found in SharePoint project");
                 if (!TryPublish(lease, project.ProjectPath, project.Files, configuration,
-                    service => service.LoadForRefresh(processTags)))
+                    service => service.LoadForRefresh(processTags, requireComplete: true)))
                     return new RefreshResult { Error = "The project changed during reload." };
 
                 logger.Info("Refreshed documents for SharePoint project {ProjectId}", lease.ProjectId);
-                return new RefreshResult { Success = true };
+                return new RefreshResult { Success = true, ProjectRevision = lease.Project.Revision.Current };
             }
             catch (Exception ex)
             {
+                // The saved project or template set may already have changed. Old previews remain
+                // available with their old revision, but cannot certify the new saved project.
+                lease.Project.Revision.OutOfSync = true;
                 logger.Error(ex, "Failed to refresh documents for SharePoint project {ProjectId}", lease.ProjectId);
                 return new RefreshResult { Error = $"Failed to refresh documents: {ex.Message}" };
             }
@@ -117,6 +127,7 @@ namespace RoboClerk.Server.Services.Projects
             var published = false;
             try
             {
+                next.Catalog.Capture(lease.IsLoaded ? lease.Project.Catalog.UsedStems : null);
                 load(next.Documents);
                 published = lease.TryPublish(next);
                 return published;

@@ -10,9 +10,12 @@ namespace RoboClerk.Server.Services.Projects
         private readonly Dictionary<string, Session> sessions = new();
         private bool disposed;
 
-        internal sealed class Session(string id) : IDisposable
+        internal sealed record Location(string Drive, string Path);
+
+        internal sealed class Session(string id, Location location) : IDisposable
         {
             public string Id { get; } = id;
+            public Location Storage { get; } = location;
             public bool Busy { get; set; }
             public bool Closed { get; set; }
             public Queue<TaskCompletionSource<Lease>> Waiting { get; } = new();
@@ -90,18 +93,35 @@ namespace RoboClerk.Server.Services.Projects
         }
 
         // Only operations that can publish a new version need direct access to the lease.
-        public Task<Lease> AcquireAsync(string projectId, bool forLoad = false)
+        public Task<Lease> AcquireAsync(string projectId, CancellationToken cancellationToken = default) =>
+            AcquireAsync(projectId, null, false, cancellationToken);
+
+        public Task<Lease> AcquireForLoadAsync(string id, string drive, string path, bool explicitId) =>
+            AcquireAsync(id, new Location(drive, ProjectPaths.NormalizePath(path).ToUpperInvariant()), explicitId, default);
+
+        private Task<Lease> AcquireAsync(string projectId, Location? location, bool explicitId, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             lock (sync)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 sessions.TryGetValue(projectId, out var session);
-                if (!forLoad && session?.Current == null)
+                if (location == null && session?.Current == null)
                     throw NotLoaded();
+                if (location != null)
+                {
+                    // Reserve the canonical location before initialization. Equivalent paths join
+                    // the first queue, even when a legacy hash differs due to a trailing slash.
+                    if (session != null && session.Storage != location)
+                        throw new ArgumentException("Project ID is already bound to another storage location.");
+                    session ??= sessions.Values.FirstOrDefault(s => s.Storage == location);
+                    if (explicitId && session != null && session.Id != projectId)
+                        throw new ArgumentException("This project location is already loaded under another ID.");
+                }
 
                 if (session == null)
                 {
-                    session = new Session(projectId);
+                    session = new Session(projectId, location!);
                     sessions.Add(projectId, session);
                 }
 
@@ -113,8 +133,14 @@ namespace RoboClerk.Server.Services.Projects
 
                 var waiter = new TaskCompletionSource<Lease>(TaskCreationOptions.RunContinuationsAsynchronously);
                 session.Waiting.Enqueue(waiter);
-                return waiter.Task;
+                return cancellationToken.CanBeCanceled ? WaitForLease(waiter, cancellationToken) : waiter.Task;
             }
+        }
+
+        private static async Task<Lease> WaitForLease(TaskCompletionSource<Lease> waiter, CancellationToken token)
+        {
+            using var registration = token.Register(() => waiter.TrySetCanceled(token));
+            return await waiter.Task.ConfigureAwait(false);
         }
 
         private void Release(Session session)
@@ -129,10 +155,10 @@ namespace RoboClerk.Server.Services.Projects
                 }
                 if (!session.Closed)
                 {
-                    if (session.Waiting.TryDequeue(out var waiter))
-                        waiter.SetResult(new Lease(this, session));
-                    else
-                        session.Busy = false;
+                    while (session.Waiting.TryDequeue(out var waiter))
+                        if (waiter.TrySetResult(new Lease(this, session)))
+                            return;
+                    session.Busy = false;
                     return;
                 }
             }
@@ -143,7 +169,7 @@ namespace RoboClerk.Server.Services.Projects
         {
             session.Closed = true;
             while (session.Waiting.TryDequeue(out var waiter))
-                waiter.SetException(NotLoaded());
+                waiter.TrySetException(NotLoaded());
         }
 
         public void Unload(string projectId)

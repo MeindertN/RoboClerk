@@ -1,4 +1,4 @@
-﻿
+
 
 namespace RoboClerk.Core.Configuration
 {
@@ -33,6 +33,15 @@ namespace RoboClerk.Core.Configuration
         public string DocumentAbbreviation => documentAbbreviation;
         public string DocumentTemplate => documentTemplate;
         public Commands Commands => commands;
+
+        // A calculation starts with immutable document metadata and empty counters.
+        // Each top-level control stages mutations against its own copy until it succeeds.
+        public DocumentConfig ForCalculation(bool includeCounts = false) =>
+            new(roboClerkID, documentID, documentTitle, documentAbbreviation, documentTemplate)
+            {
+                entityCounts = includeCounts ? new(entityCounts) : new()
+            };
+
         public void AddEntityCount(TraceEntity te, uint count)
         {
             if (te != null)

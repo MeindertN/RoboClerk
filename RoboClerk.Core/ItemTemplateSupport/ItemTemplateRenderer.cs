@@ -1,80 +1,57 @@
-﻿using Microsoft.CodeAnalysis.CSharp.Scripting;
-using Microsoft.CodeAnalysis.Scripting;
-using System.Reflection;
-using System.Text;
+using RoboClerk.Core.Calculations;
 
-namespace RoboClerk
+namespace RoboClerk;
+
+public enum ItemTemplateEngine { Script, Dynamic, Precompiled }
+
+/// <summary>Immutable renderer. Each invocation receives a control's own bridge and a fresh setup state.</summary>
+public class ItemTemplateRenderer
 {
-    public class ItemTemplateRenderer
+    private readonly CompiledItemTemplate? script;
+    private readonly Func<ScriptingBridge, string>? generated;
+    public ItemTemplateEngine Engine { get; }
+
+    internal ItemTemplateRenderer(CompiledItemTemplate script)
     {
-        private CompiledItemTemplate compiledTemplate;
+        this.script = script;
+        Engine = ItemTemplateEngine.Script;
+    }
 
-        private ItemTemplateRenderer() 
+    internal ItemTemplateRenderer(Func<ScriptingBridge, string> generated, ItemTemplateEngine engine)
+    {
+        this.generated = generated;
+        Engine = engine;
+    }
+
+    // Preserve the original named-cache API for external callers. Hosts use the project resolver.
+    public static ItemTemplateRenderer FromString(string templateContent, string templateIdentifier) =>
+        new(ItemTemplateFactory.GetOrCompile(templateContent, templateIdentifier));
+
+    public static ItemTemplateRenderer FromStream(Stream templateStream, string templateIdentifier) =>
+        new(ItemTemplateFactory.GetOrCompileFromStream(templateStream, templateIdentifier));
+
+    public static ItemTemplateRenderer FromCachedTemplate(string fileIdentifier) =>
+        new(ItemTemplateFactory.GetFromCache(fileIdentifier) ??
+            throw new InvalidOperationException($"No compiled template found in cache for identifier: {fileIdentifier}"));
+
+    public static bool ExistsInCache(string fileIdentifier) => ItemTemplateFactory.ExistsInCache(fileIdentifier);
+
+    public string RenderItemTemplate<T>(ScriptingBridge<T> bridge) where T : Item
+    {
+        // A list reuses the bridge. Capture the current item before custom code can change it.
+        bool calculating = bridge.TraceabilityAnalysis is CalculationTraceAnalysis;
+        string? itemId = calculating ? bridge.Item?.ItemID : null;
+        try
         {
+            if (script != null)
+                return script.Render(bridge);
+            if (bridge is not ScriptingBridge globals)
+                throw new ArgumentException("The generated renderer requires ScriptingBridge.", nameof(bridge));
+            return generated!(globals);
         }
-
-        /// <summary>
-        /// Creates an ItemTemplateRenderer from a string template content
-        /// </summary>
-        /// <param name="templateContent">string containing the template content</param>
-        /// <param name="templateIdentifier">Identifier for the template (used for caching and error reporting)</param>
-        /// <returns>A new ItemTemplateRenderer instance</returns>
-        public static ItemTemplateRenderer FromString(string templateContent, string templateIdentifier)
+        catch (Exception ex) when (calculating && ex is not OperationCanceledException && TagIssues.Find(ex) == null)
         {
-            var compiledTemplate = ItemTemplateFactory.GetOrCompile(templateContent, templateIdentifier);
-            return new ItemTemplateRenderer(compiledTemplate);
-        }
-
-        /// <summary>
-        /// Creates an ItemTemplateRenderer from a template stream
-        /// </summary>
-        /// <param name="templateStream">Stream containing the template content</param>
-        /// <param name="templateIdentifier">Identifier for the template (used for caching and error reporting)</param>
-        /// <returns>A new ItemTemplateRenderer instance</returns>
-        public static ItemTemplateRenderer FromStream(Stream templateStream, string templateIdentifier)
-        {
-            var compiledTemplate = ItemTemplateFactory.GetOrCompileFromStream(templateStream, templateIdentifier);
-            return new ItemTemplateRenderer(compiledTemplate);
-        }
-
-        /// <summary>
-        /// Creates an ItemTemplateRenderer by loading an existing compiled template from cache using the file identifier
-        /// </summary>
-        /// <param name="fileIdentifier">The file identifier used as cache key</param>
-        /// <returns>A new ItemTemplateRenderer instance if template exists in cache</returns>
-        /// <exception cref="InvalidOperationException">Thrown when no compiled template exists in cache for the given identifier</exception>
-        public static ItemTemplateRenderer FromCachedTemplate(string fileIdentifier)
-        {
-            var compiledTemplate = ItemTemplateFactory.GetFromCache(fileIdentifier);
-            if (compiledTemplate == null)
-            {
-                throw new InvalidOperationException($"No compiled template found in cache for identifier: {fileIdentifier}");
-            }
-            return new ItemTemplateRenderer(compiledTemplate);
-        }
-
-        /// <summary>
-        /// Checks if a compiled template exists in the cache based on the file identifier
-        /// </summary>
-        /// <param name="fileIdentifier">The file identifier to check for in the cache</param>
-        /// <returns>True if a compiled template exists in cache for the given identifier, false otherwise</returns>
-        public static bool ExistsInCache(string fileIdentifier)
-        {
-            return ItemTemplateFactory.ExistsInCache(fileIdentifier);
-        }
-
-        /// <summary>
-        /// Internal constructor for creating renderer with pre-compiled template
-        /// </summary>
-        /// <param name="compiledTemplate">Pre-compiled template</param>
-        private ItemTemplateRenderer(CompiledItemTemplate compiledTemplate)
-        {
-            this.compiledTemplate = compiledTemplate;
-        }
-
-        public string RenderItemTemplate<T>(ScriptingBridge<T> bridge) where T : Item
-        {
-            return compiledTemplate.Render(bridge);
+            throw new TagFailure(ex.Message, TagIssues.Template(itemId), ex);
         }
     }
 }

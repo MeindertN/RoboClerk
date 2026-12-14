@@ -10,7 +10,8 @@ namespace RoboClerk.Server.Services.Projects
     internal sealed class ProjectContext(
         string projectPath, ProjectConfiguration settings, IDisposable? lifetime,
         DocumentProcessingService documents, TemplateService templates, WordContentControlService word,
-        ProjectConfigurationService configuration, IFileProviderPlugin files, Func<IDataSources> getDataSources) : IDisposable
+        ProjectConfigurationService configuration, IFileProviderPlugin files, Func<IDataSources> getDataSources,
+        ProjectRevision revision, DocumentRenderService renderer, ProjectItemTemplateCatalog catalog) : IDisposable
     {
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
         public string ProjectPath { get; } = projectPath;
@@ -21,22 +22,30 @@ namespace RoboClerk.Server.Services.Projects
         public TemplateService Templates { get; } = templates;
         public WordContentControlService Word { get; } = word;
         public DateTime LastUpdated { get; set; }
+        public ProjectRevision Revision { get; } = revision;
+        public DocumentRenderService Renderer { get; } = renderer;
+        public ProjectItemTemplateCatalog Catalog { get; } = catalog;
 
         public List<ContentCreatorMetadata> GetContentCreatorMetadata(bool refresh)
         {
             if (refresh)
                 ContentCreatorMetadataRegistry.Refresh();
 
-            return ContentCreatorMetadataRegistry.GetAllMetadata(Settings, Files).ToList();
+            return WordTagMetadata.ForProject(Settings, Files);
         }
 
         public RefreshResult RefreshDataSources()
         {
             try
             {
-                getDataSources().RefreshDataSources();
+                bool loaded = Revision.DataRefreshedAt.HasValue;
+                var sources = getDataSources();
+                if (loaded)
+                    sources.RefreshDataSources();
+                Revision.DataChanged();
+                Renderer.Invalidate();
                 logger.Info("Refreshed data sources for SharePoint project {ProjectId}", Settings.ProjectID);
-                return new RefreshResult { Success = true };
+                return new RefreshResult { Success = true, ProjectRevision = Revision.Current };
             }
             catch (Exception ex)
             {
@@ -52,9 +61,10 @@ namespace RoboClerk.Server.Services.Projects
                 if (!Documents.RefreshDocument(documentId))
                     return new RefreshResult { Error = $"Document {documentId} not found in project configuration" };
 
+                Renderer.Invalidate();
                 LastUpdated = DateTime.UtcNow;
                 logger.Info("Refreshed document {DocumentId} in SharePoint project {ProjectId}", documentId, Settings.ProjectID);
-                return new RefreshResult { Success = true };
+                return new RefreshResult { Success = true, ProjectRevision = Revision.Current };
             }
             catch (Exception ex)
             {

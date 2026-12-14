@@ -1,4 +1,4 @@
-﻿# RoboClerk Server
+# RoboClerk Server
 
 A web API server that exposes RoboClerk functionality for integration with Word add-ins working with SharePoint documents.
 
@@ -13,6 +13,22 @@ A web API server that exposes RoboClerk functionality for integration with Word 
 - **Container Ready**: Full Docker and Kubernetes deployment support
 - **Health Monitoring**: Comprehensive health check endpoints for orchestration
 - **Cross-platform**: Runs on Windows, Linux, and macOS
+
+## Concurrent Word editing
+
+Use one running server for a group of coauthors. Word and SharePoint merge document edits. RoboClerk serializes calculations and changes for each loaded project. Independent projects can run at the same time. A project ID is bound to its drive and normalized folder. Closing the add-in disconnects that editor locally. An explicit server unload ends the project for everyone.
+
+A successful project load returns `projectRevision` and the `documentRenderV1` and `tagIssuesV1` capabilities when document rendering is enabled. The add-in submits ordered controls to `POST /api/word-addin/project/{projectId}/document/render`. See the [request and response example](../docs/option-b-implementation-plan.md#5-server-and-add-in-contract).
+
+* **Preview** uses the open document, including its unsaved controls. Counts follow document order and resets. A reference uses the target's configured metadata. A matrix checks the saved versions of other documents needed by its trace rules.
+* **Check Tag Errors** uses the same preview response. Each control's `issues` can include a title, explanation, suggested action and item or target ID. The list of `checkedKeys` covers only requested controls with an outcome, including failures. A selected refresh leaves other controls unchecked even when they contribute to a count or matrix. Saved checks never supply live authoring feedback. Keep the existing diagnostics for troubleshooting.
+* **Saved mode** is available through the API with `"mode": "saved"`. It reads the configured DOCX files and reports versions, typed links and the data revision. Save and wait for Word to synchronize first. Refresh data sources separately if the upstream system changed.
+* **Refresh Project** captures a new set of item templates and applies changed configuration. A failed replacement keeps the previous project available for independent previews. Resolve the failure and refresh again before relying on project-wide results. See [template deployment and migration](../docs/item-templates.md).
+* **Conflicts** return HTTP 409. Refresh project information and rescan the open document. An incomplete response lists diagnostics and withholds affected results. Older clients can use `/content` for independent controls.
+
+A batch accepts up to 10,000 controls and 8 MiB of request data. The server limits estimated output to 16,777,216 characters and applies a cooperative timeout of four minutes or the shorter configured API timeout. A preview returns up to 1,000 issues within the output budget. When `issuesTruncated` is true, treat the review as partial and refresh individual affected tags for details. Custom C# runs with host privileges. Use only trusted project authors and replay-safe templates. Arbitrary running expressions cannot be forcibly interrupted.
+
+Set `EnableResponseCaching = false` under `[Performance]` to recalculate saved evidence every time. Set `EnableDocumentRender = false` under `[API]` to withdraw both capabilities and the batch endpoint. Restart the server after changing these settings. Use debug logging to see per-project queue time and saved evidence reuse.
 
 ## Getting Started
 

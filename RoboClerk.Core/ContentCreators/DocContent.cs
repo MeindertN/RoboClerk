@@ -9,6 +9,12 @@ namespace RoboClerk.ContentCreators
     internal class DocContent : MultiItemContentCreator
     {
 
+        public DocContent(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public DocContent(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {
@@ -60,20 +66,7 @@ namespace RoboClerk.ContentCreators
         {
             StringBuilder output = new StringBuilder();
             var dataShare = CreateScriptingBridge(tag, sourceTE);
-            var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
-            var fileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/DocContent.{extension}";
-            
-            // Check if compiled template already exists in cache
-            ItemTemplateRenderer renderer;
-            if (ItemTemplateRenderer.ExistsInCache(fileIdentifier))
-            {
-                renderer = ItemTemplateRenderer.FromCachedTemplate(fileIdentifier);
-            }
-            else
-            {
-                var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/DocContent.{extension}");
-                renderer = ItemTemplateRenderer.FromString(file, fileIdentifier);
-            }
+            var renderer = GetItemTemplate("DocContent");
             
             int count = items.Count;
             int index = 0;

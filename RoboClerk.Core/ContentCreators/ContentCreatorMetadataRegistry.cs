@@ -12,7 +12,7 @@ namespace RoboClerk.ContentCreators
     public static class ContentCreatorMetadataRegistry
     {
         private static readonly Dictionary<string, Func<IConfiguration?, IFileProviderPlugin?, ContentCreatorMetadata>> _metadataProviders = new(StringComparer.OrdinalIgnoreCase);
-        private static bool _initialized = false;
+        private static volatile bool _initialized = false;
         private static readonly object _lock = new object();
 
         /// <summary>
@@ -20,7 +20,8 @@ namespace RoboClerk.ContentCreators
         /// </summary>
         public static void Register(string key, Func<IConfiguration?, IFileProviderPlugin?, ContentCreatorMetadata> metadataProvider)
         {
-            _metadataProviders[key] = metadataProvider;
+            lock (_lock)
+                _metadataProviders[key] = metadataProvider;
         }
 
         /// <summary>
@@ -30,7 +31,10 @@ namespace RoboClerk.ContentCreators
         {
             EnsureInitialized();
             
-            foreach (var provider in _metadataProviders.Values)
+            Func<IConfiguration?, IFileProviderPlugin?, ContentCreatorMetadata>[] providers;
+            lock (_lock)
+                providers = _metadataProviders.Values.ToArray();
+            foreach (var provider in providers)
             {
                 yield return provider(configuration, fileProvider);
             }
@@ -43,15 +47,17 @@ namespace RoboClerk.ContentCreators
         {
             EnsureInitialized();
             
-            if (_metadataProviders.TryGetValue(key, out var provider))
+            Func<IConfiguration?, IFileProviderPlugin?, ContentCreatorMetadata>? provider;
+            lock (_lock)
+                _metadataProviders.TryGetValue(key, out provider);
+            if (provider != null)
             {
                 return provider(configuration, fileProvider);
             }
             
             // Try to find by source in the metadata
-            foreach (var metadataProvider in _metadataProviders.Values)
+            foreach (var metadata in GetAllMetadata(configuration, fileProvider))
             {
-                var metadata = metadataProvider(configuration, fileProvider);
                 if (metadata.Source.Equals(key, StringComparison.OrdinalIgnoreCase))
                 {
                     return metadata;

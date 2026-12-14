@@ -20,6 +20,7 @@ namespace RoboClerk.Tests.Server
         {
             files = Substitute.For<IFileProviderPlugin>();
             files.DirectoryExists(TemplateDir).Returns(true);
+            files.Combine(Arg.Any<string[]>()).Returns(call => string.Join("/", call.Arg<string[]>()));
             files.GetFileName(Arg.Any<string>()).Returns(call => call.Arg<string>().Split('/', '\\').Last());
         }
 

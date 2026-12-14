@@ -16,11 +16,18 @@ namespace RoboClerk
         private Dictionary<TraceEntity, List<TraceIssue>> truthTraceIssues = new Dictionary<TraceEntity, List<TraceIssue>>();
         private readonly Dictionary<TraceEntity, List<TraceSpecification>> traces = new Dictionary<TraceEntity, List<TraceSpecification>>();
         private static NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
+        internal CancellationToken Cancellation { get; private protected set; }
 
         public TraceabilityAnalysis(IConfiguration config)
         {
             configuration = config;
             Configure();
+        }
+
+        protected void ClearIssues()
+        {
+            documentTraceIssues.Clear();
+            truthTraceIssues.Clear();
         }
 
         private void Configure()
@@ -107,32 +114,22 @@ namespace RoboClerk
             var documentTitle = ts.Target.Name;
             documentTraceIssues[documentTitle] = new List<TraceIssue>();
 
-            //Ensure there is at least an empty list of documentTraceLinks
-            List<TraceLink> tls = null;
-            if (!documentTraceLinks.ContainsKey(documentTitle))
-            {
-                tls = new List<TraceLink>();
-            }
-            else
-            {
-                tls = documentTraceLinks[documentTitle];
-            }
+            var tls = GetTraceLinksForDocument(ts.Target);
+            var byItem = tls.Where(link => tet.Equals(link.Source)).ToLookup(link => link.SourceID);
+            HashSet<TraceIssue> issues = [];
 
             //go over all truthItems and find those linked to the document
             foreach (var req in truthItems)
             {
+                Cancellation.ThrowIfCancellationRequested();
                 //the source ID and the source type (e.g. SystemRequirement) need to match
-                IEnumerable<TraceLink> foundLinks = new List<TraceLink>();
-                if (ts.SelectedCategoriesForward.Count == 0 || ts.SelectedCategoriesForward.Contains(req.ItemCategory))
-                {
-                    foundLinks = from t in tls where (t.SourceID == req.ItemID && t.Source.Equals(tet)) select t;
-                }
-                if (foundLinks.Count() > 0)
+                if ((ts.SelectedCategoriesForward.Count == 0 || ts.SelectedCategoriesForward.Contains(req.ItemCategory))
+                    && byItem.Contains(req.ItemID))
                 {
                     List<Item> items = new List<Item>();
-                    foreach (var item in foundLinks)
+                    foreach (var item in byItem[req.ItemID])
                     {
-                        items.Add(data.GetItem(item.TargetID));
+                        items.Add(ResolveDocumentItem(data, req, item));
                     }
                     //TODO: need to add support for exclusive traces where only traces of a certain type are allowed to trace (e.g. only Risk Controls can trace to RAR)
                     traceData.Add(items);
@@ -143,7 +140,7 @@ namespace RoboClerk
                     {
                         traceData.Add(new List<Item> { null });
                         var ti = new TraceIssue(tet, req.ItemID, ts.Target, req.ItemID, TraceIssueType.Missing);
-                        if (!documentTraceIssues[documentTitle].Contains(ti))
+                        if (issues.Add(ti))
                         {
                             documentTraceIssues[documentTitle].Add(ti);
                         }
@@ -155,12 +152,12 @@ namespace RoboClerk
                 }
             }
             //now we need to go over the tracelinks to see if trace in the other direction is ok as well
+            var ids = truthItems.Select(item => item.ItemID).ToHashSet();
             foreach (var tl in tls)
             {
                 if (tl.Source == tet)
                 {
-                    var foundLinks = from t in truthItems where (t.ItemID == tl.SourceID) select t;
-                    if (foundLinks.Count() == 0)
+                    if (!ids.Contains(tl.SourceID))
                     {
                         TraceIssue ti = null;
                         if (tl.TargetID == tl.SourceID)
@@ -172,7 +169,7 @@ namespace RoboClerk
                             var item = data.GetItem(tl.SourceID);
                             ti = new TraceIssue(ts.Target, tl.TargetID, tet, tl.SourceID, TraceIssueType.Incorrect);
                         }
-                        if (!documentTraceIssues[documentTitle].Contains(ti))
+                        if (issues.Add(ti))
                         {
                             documentTraceIssues[documentTitle].Add(ti);
                         }
@@ -181,7 +178,12 @@ namespace RoboClerk
             }
         }
 
-        public RoboClerkOrderedDictionary<TraceEntity, List<List<Item>>> PerformAnalysis(IDataSources data, TraceEntity truth)
+        protected virtual Item ResolveDocumentItem(IDataSources data, LinkedItem row, TraceLink link) => data.GetItem(link.TargetID);
+
+        protected virtual Func<LinkedItem, List<LinkedItem>> TargetLookup(List<LinkedItem> targets, ItemLinkType linkType) =>
+            source => targets.FindAll(target => target.GetItemLinkType(source) == linkType);
+
+        public virtual RoboClerkOrderedDictionary<TraceEntity, List<List<Item>>> PerformAnalysis(IDataSources data, TraceEntity truth)
         {
             if (!traces.ContainsKey(truth))
             {
@@ -215,12 +217,13 @@ namespace RoboClerk
                     if (ts.Target.EntityType == TraceEntityType.Truth)
                     {
                         //tracing truth item to truth item, truth items are retrieved from the data source
-                        var targetItems = data.GetItems(ts.Target);
+                        var findTargets = TargetLookup(data.GetItems(ts.Target), ts.BackwardLink);
                         foreach (var ti in truthItems)
                         {
+                            Cancellation.ThrowIfCancellationRequested();
                             if (ts.SelectedCategoriesForward.Count == 0 || (ts.SelectedCategoriesForward.FindIndex(x => x == ti.ItemCategory) >= 0))
                             {
-                                var linked = targetItems.FindAll(x => x.GetItemLinkType(ti) == ts.BackwardLink);
+                                var linked = findTargets(ti);
                                 if (ts.CompleteTraceForward && linked.Count == 0)
                                 {
                                     // the trace should be complete but the link is not there, that means missing
@@ -282,7 +285,7 @@ namespace RoboClerk
             }
         }
 
-        public void AddTraceTag(string docTitle, IRoboClerkTag tag)
+        public virtual void AddTraceTag(string docTitle, IRoboClerkTag tag)
         {
             if (!tag.HasParameter("ID"))
             {
@@ -311,7 +314,7 @@ namespace RoboClerk
             }
         }
 
-        public void AddTrace(TraceEntity source, string sourceID, TraceEntity target, string targetID)
+        public virtual void AddTrace(TraceEntity source, string sourceID, TraceEntity target, string targetID)
         {
             string docTitle = GetTitleForTraceEntity(target.ID);
             TraceLink link = new TraceLink(source, sourceID, target, targetID);
@@ -387,7 +390,7 @@ namespace RoboClerk
             return default(TraceEntity);
         }
 
-        public IEnumerable<TraceLink> GetTraceLinksForDocument(TraceEntity tet)
+        public virtual IEnumerable<TraceLink> GetTraceLinksForDocument(TraceEntity tet)
         {
             if (tet != null && documentTraceLinks.ContainsKey(tet.Name))
             {
@@ -396,7 +399,7 @@ namespace RoboClerk
             return new List<TraceLink>();
         }
 
-        public IEnumerable<TraceIssue> GetTraceIssuesForDocument(TraceEntity tet)
+        public virtual IEnumerable<TraceIssue> GetTraceIssuesForDocument(TraceEntity tet)
         {
             if (tet != null && documentTraceIssues.ContainsKey(tet.Name))
             {
@@ -405,7 +408,7 @@ namespace RoboClerk
             return new List<TraceIssue>();
         }
 
-        public IEnumerable<TraceIssue> GetTraceIssuesForTruth(TraceEntity tet)
+        public virtual IEnumerable<TraceIssue> GetTraceIssuesForTruth(TraceEntity tet)
         {
             if (tet != null && truthTraceIssues.ContainsKey(tet))
             {

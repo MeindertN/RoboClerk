@@ -1,5 +1,6 @@
 ﻿using RoboClerk.Core.Configuration;
 using RoboClerk.Core;
+using RoboClerk.Core.Calculations;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -74,6 +75,11 @@ namespace RoboClerk.ContentCreators
             return string.Equals(item?.ItemProject, projectFilter, StringComparison.OrdinalIgnoreCase);
         }
 
+        private Item ResolveIssueSource(TraceIssue issue) =>
+            analysis is CalculationTraceAnalysis calculation && issue.Source.EntityType == TraceEntityType.Truth
+                ? calculation.ResolveItem(issue.SourceID, issue.Source)
+                : data.GetItem(issue.SourceID);
+
         private string GetLinkString(Item item)
         {
             string format = configuration.OutputFormat.ToUpper();
@@ -105,6 +111,7 @@ namespace RoboClerk.ContentCreators
                 projectFilter = tag.GetParameterOrDefault("ItemProject");
 
             var traceMatrix = analysis.PerformAnalysis(data, truthSource);
+            var cancellation = (analysis as CalculationTraceAnalysis)?.Cancellation ?? default;
 
             if (traceMatrix.Count == 0)
             {
@@ -129,6 +136,7 @@ namespace RoboClerk.ContentCreators
 
             for (int index = 0; index < traceMatrix[truthSource].Count; ++index)
             {
+                cancellation.ThrowIfCancellationRequested();
                 var row = new List<string>();
                 // Check if the truth source item should be included based on project filter
                 var truthItem = traceMatrix[truthSource][index].FirstOrDefault();
@@ -145,7 +153,10 @@ namespace RoboClerk.ContentCreators
                     else
                     {
                         StringBuilder combinedString = new StringBuilder();
-                        var filteredItems = entry.Value[index].Where(item => ShouldIncludeItem(item, projectFilter)).ToList();
+                        // The row's project has already been selected. A missing target has
+                        // no project to filter on and must still be marked missing.
+                        var filteredItems = entry.Value[index].Where(item =>
+                            (item == null && analysis is CalculationTraceAnalysis) || ShouldIncludeItem(item, projectFilter)).ToList();
 
                         if (filteredItems.Count == 0 && !string.IsNullOrEmpty(projectFilter))
                         {
@@ -188,7 +199,7 @@ namespace RoboClerk.ContentCreators
             var truthTraceIssues = analysis.GetTraceIssuesForTruth(truthSource);
             foreach (var issue in truthTraceIssues)
             {
-                Item item = data.GetItem(issue.SourceID);
+                Item item = ResolveIssueSource(issue);
                 // Only include trace issues for items that match the project filter
                 if (ShouldIncludeItem(item, projectFilter))
                 {
@@ -211,7 +222,7 @@ namespace RoboClerk.ContentCreators
                 var documentTraceIssues = analysis.GetTraceIssuesForDocument(tet.Key);
                 foreach (var issue in documentTraceIssues)
                 {
-                    Item item = data.GetItem(issue.SourceID);
+                    Item item = ResolveIssueSource(issue);
                     // Only include trace issues for items that match the project filter
                     if (ShouldIncludeItem(item, projectFilter))
                     {

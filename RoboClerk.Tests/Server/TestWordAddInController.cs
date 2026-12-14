@@ -8,6 +8,7 @@ using RoboClerk.Server.Configuration;
 using RoboClerk.ContentCreators;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RoboClerk.Tests.Server
@@ -85,6 +86,41 @@ namespace RoboClerk.Tests.Server
             // Assert
             var notFoundResult = result.Result as NotFoundObjectResult;
             Assert.That(notFoundResult, Is.Not.Null);
+        }
+
+        [Test]
+        [UnitTestAttribute(Identifier = "7df69da8-df05-4b6e-b628-b2c86fe5447c",
+            Purpose = "Reject a Word batch for a stale project generation.",
+            PostCondition = "The add-in receives HTTP 409 and the current revision without applying stale output.")]
+        public async Task RenderDocument_StaleRevision_ReturnsConflict()
+        {
+            var request = new DocumentRenderRequest { ProjectRevision = "old" };
+            mockProjectManager.RenderDocumentAsync("project", request, Arg.Any<CancellationToken>())
+                .Returns(Task.FromException<DocumentRenderResult>(new RenderConflictException("Refresh", "new")));
+            var result = await controller.RenderDocument("project", request, default);
+            Assert.That(result.Result, Is.TypeOf<ConflictObjectResult>());
+            var json = System.Text.Json.JsonSerializer.Serialize(((ConflictObjectResult)result.Result).Value,
+                System.Text.Json.JsonSerializerOptions.Web);
+            Assert.That(json, Does.Contain("\"projectRevision\":\"new\""));
+        }
+
+        [Test]
+        [UnitTestAttribute(Identifier = "0692673c-e124-4e9b-a4ac-f665244d6f0b",
+            Purpose = "Roll back Word batch support while keeping existing project loads available.",
+            PostCondition = "The server omits the capability and declines direct batch requests before any calculation.")]
+        public async Task RenderDocument_Disabled_OmitsCapabilityAndEndpoint()
+        {
+            serverConfiguration.API.EnableDocumentRender = false;
+            var request = new LoadProjectRequest { ProjectPath = "sp://path", SPDriveId = "drive1" };
+            mockProjectManager.LoadProjectAsync(request).Returns(new ProjectLoadResult
+                { Success = true, ProjectId = "proj1", Capabilities = ["documentRenderV1", "tagIssuesV1"] });
+            mockProjectManager.ValidateProjectForWordAddInAsync("proj1", request).Returns(true);
+            var result = await controller.LoadSharePointProject(request);
+            var load = (ProjectLoadResult)((OkObjectResult)result.Result).Value;
+            Assert.That(load.Capabilities, Is.Empty);
+            var rejected = await controller.RenderDocument("proj1", new DocumentRenderRequest(), default);
+            Assert.That(rejected.Result, Is.TypeOf<NotFoundObjectResult>());
+            await mockProjectManager.DidNotReceiveWithAnyArgs().RenderDocumentAsync(default, default, default);
         }
 
         [UnitTestAttribute(

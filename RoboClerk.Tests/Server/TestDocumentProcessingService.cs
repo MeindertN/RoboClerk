@@ -46,7 +46,7 @@ namespace RoboClerk.Tests.Server
             creators.CreateContentCreator(DataSource.Config, Arg.Any<string>()).Returns(creator);
             renderer = new Lazy<TagRenderingService>(() => new TagRenderingService(creators));
             service = new DocumentProcessingService(config, new TemplateService(config, files),
-                new DocumentContentControlManager(), renderer);
+                new DocumentContentControlManager(), (document, settings) => renderer.Value.RenderDocument(document, settings));
         }
 
         [TearDown]
@@ -90,7 +90,7 @@ namespace RoboClerk.Tests.Server
         [Test]
         public void LoadInitial_RenderFailure_ClearsPartialCacheAndAllowsRetry()
         {
-            creator.GetContent(Arg.Any<IRoboClerkTag>(), appendix)
+            creator.GetContent(Arg.Any<IRoboClerkTag>(), Arg.Is<DocumentConfig>(doc => doc.RoboClerkID == appendix.RoboClerkID))
                 .Returns(_ => throw new IOException("Rendering failed"), _ => "Recovered");
 
             Assert.Throws<IOException>(() => service.LoadInitial([overview, appendix]));

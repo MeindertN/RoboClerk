@@ -108,6 +108,11 @@ namespace RoboClerk.ContentCreators
     /// </summary>
     public class ContentCreatorTag
     {
+        // The picker may show a title while the tag must carry a stable configured identifier.
+        public string? WireSource { get; set; }
+        public string? WireName { get; set; }
+        public string[] Aliases { get; set; } = [];
+
         /// <summary>
         /// Tag identifier (the part after the colon in @@Source:TagID@@)
         /// </summary>

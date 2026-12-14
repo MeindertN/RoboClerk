@@ -8,6 +8,7 @@ namespace RoboClerk.Server.Services
     public class ProjectManager(IConfiguration baseConfiguration, IProjectServiceProviderFactory providerFactory)
         : IProjectManager, IDisposable
     {
+        private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
         private readonly ProjectSessionStore sessions = new();
         private readonly ProjectLoader loader = new(baseConfiguration, providerFactory);
 
@@ -32,11 +33,45 @@ namespace RoboClerk.Server.Services
         public Task<byte[]> GetTemplateFileContentAsync(string projectId, string fileName) =>
             sessions.ExecuteAsync(projectId, project => project.Templates.GetTemplateFileContentAsync(fileName));
 
+        public async Task<byte[]> GetTemplateFileContentAsync(string projectId, string fileName, string projectRevision,
+            CancellationToken cancellationToken)
+        {
+            using var lease = await sessions.AcquireAsync(projectId, cancellationToken: cancellationToken);
+            lease.Project.Revision.Require(projectRevision);
+            var content = await lease.Project.Templates.GetTemplateFileContentAsync(fileName, projectRevision, cancellationToken);
+            if (!lease.IsActive)
+                throw new RenderConflictException("Project unloaded during download.", projectRevision);
+            return content;
+        }
+
+        public async Task<DocumentRenderResult> RenderDocumentAsync(string projectId, DocumentRenderRequest request,
+            CancellationToken cancellationToken)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            using var lease = await sessions.AcquireAsync(projectId, cancellationToken: cancellationToken);
+            var queued = timer.ElapsedMilliseconds;
+            var result = await lease.Project.Renderer.RenderAsync(request, cancellationToken);
+            logger.Debug("Word {Mode} for {ProjectId}/{DocumentId}, {Controls} controls, queued {Queued} ms, total {Total} ms, complete {Complete}",
+                request.Mode, projectId, result.RoboClerkId, request.Controls.Count, queued, timer.ElapsedMilliseconds, result.Complete);
+            if (!lease.IsActive)
+                throw new RenderConflictException("The project was unloaded during calculation.", result.ProjectRevision);
+            return result;
+        }
+
         public Task<Dictionary<string, string>> GetConfigurationValuesAsync(string projectId) =>
             sessions.ExecuteAsync(projectId, project => project.Configuration.GetValues());
 
         public Task<ConfigurationUpdateResult> UpdateConfigurationValuesAsync(string projectId, Dictionary<string, string> values) =>
-            sessions.ExecuteAsync(projectId, project => project.Configuration.UpdateValuesAsync(values));
+            sessions.ExecuteAsync(projectId, async project =>
+            {
+                var result = await project.Configuration.UpdateValuesAsync(values);
+                if (result.Success)
+                {
+                    project.Revision.ValuesChanged();
+                    project.Renderer.Invalidate();
+                }
+                return result with { ProjectRevision = project.Revision.Current };
+            });
 
         public Task<string> GetProjectConfigurationContentAsync(string projectId) =>
             sessions.ExecuteAsync(projectId, project => project.Configuration.GetContent());
@@ -52,7 +87,9 @@ namespace RoboClerk.Server.Services
                 return saved;
 
             var refresh = loader.Refresh(lease, processTags: true);
-            return refresh.Success ? saved : saved with
+            if (!refresh.Success)
+                lease.Project.Revision.OutOfSync = true;
+            return refresh.Success ? saved with { ProjectRevision = refresh.ProjectRevision } : saved with
             {
                 Success = false,
                 Error = $"Configuration saved, but project reload failed: {refresh.Error}"
@@ -60,7 +97,7 @@ namespace RoboClerk.Server.Services
         }
 
         public Task<TagContentResult> GetTagContentWithContentControlAsync(string projectId, RoboClerkContentControlTagRequest tagRequest) =>
-            sessions.ExecuteAsync(projectId, project => project.Word.Render(tagRequest));
+            sessions.ExecuteAsync(projectId, project => project.Word.RenderAsync(tagRequest));
 
         public Task<AvailableTemplateFilesResult> GetAvailableTemplateFilesAsync(string projectId, bool includeConfiguredTemplates = false) =>
             sessions.ExecuteAsync(projectId, project => project.Templates.GetAvailableTemplateFiles(includeConfiguredTemplates));

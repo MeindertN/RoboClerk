@@ -24,7 +24,7 @@ namespace RoboClerk.Tests.Server
 {
     [TestFixture]
     [Description("Tests for the ProjectManager service that manages SharePoint projects")]
-    public class TestProjectManager
+    public partial class TestProjectManager
     {
         private IPluginLoader mockPluginLoader;
         private IFileProviderPlugin mockSharePointProvider;
@@ -54,6 +54,9 @@ namespace RoboClerk.Tests.Server
             mockSharePointProvider.GetDirectoryName(Arg.Any<string>())
                 .Returns(call => mockFileSystem.Path.GetDirectoryName(call.Arg<string>())?.Replace('\\', '/'));
             mockSharePointProvider.FileExists(Arg.Any<string>()).Returns(true);
+            // Unspecified optional templates are absent, not empty custom programs.
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.Contains("ItemTemplates/")))
+                .Returns((byte[])null);
 
             mockPluginLoader.LoadByName<IFileProviderPlugin>(
                 Arg.Any<string>(), 
@@ -100,7 +103,7 @@ namespace RoboClerk.Tests.Server
         private async Task<ProjectLoadResult> LoadTestProject(string configContent = null, SdtBlock control = null)
         {
             SetupProjectConfiguration(projectConfigPath, configContent ?? GetValidProjectConfig());
-            mockSharePointProvider.ReadAllBytes(Arg.Any<string>()).Returns(CreateValidDocx(control));
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(CreateValidDocx(control));
 
             var result = await projectManager.LoadProjectAsync(CreateLoadRequest());
             Assert.That(result.Success, Is.True, $"Project load failed: {result.Error}");
@@ -525,16 +528,17 @@ namespace RoboClerk.Tests.Server
         [UnitTestAttribute(
             Identifier = "42bb130b-18ba-4922-804c-8210a8cfc705",
             Purpose = "Refresh a tagged template without processing tags after changing the project's data source",
-            PostCondition = "Metadata and configuration reads leave the new plugin unloaded until a Word request initializes it and a source refresh reuses it")]
+            PostCondition = "Metadata and configuration reads leave the new plugin unloaded until a Word request initializes it and a source refresh stages a separate plugin")]
         [Test]
         public async Task RefreshProjectDocumentsAsync_WithoutTagProcessing_DefersNewSourceUntilWordRequest()
         {
             var original = Substitute.For<IDataSourcePlugin, IDisposable>();
             var replacement = Substitute.For<IDataSourcePlugin>();
+            var staged = Substitute.For<IDataSourcePlugin>();
             mockPluginLoader.LoadByName<IDataSourcePlugin>(
                 Arg.Any<string>(), "OriginalSource", Arg.Any<Action<IServiceCollection>>()).Returns(original);
             mockPluginLoader.LoadByName<IDataSourcePlugin>(
-                Arg.Any<string>(), "ReplacementSource", Arg.Any<Action<IServiceCollection>>()).Returns(replacement);
+                Arg.Any<string>(), "ReplacementSource", Arg.Any<Action<IServiceCollection>>()).Returns(replacement, staged);
             var configuration = GetValidProjectConfig().Replace("DataSourcePlugin = []", "DataSourcePlugin = [\"OriginalSource\"]");
             var request = CreateTagRequest();
             await LoadTestProject(configuration, CreateControl(request.RoboClerkTag, "Draft"));
@@ -558,7 +562,9 @@ namespace RoboClerk.Tests.Server
             var sources = await projectManager.RefreshProjectDataSourcesAsync(projectId);
             Assert.That(sources.Success, Is.True, sources.Error);
             replacement.Received(1).InitializePlugin(Arg.Any<IConfiguration>());
-            replacement.Received(2).RefreshItems();
+            replacement.Received(1).RefreshItems();
+            staged.Received(1).InitializePlugin(Arg.Any<IConfiguration>());
+            staged.Received(1).RefreshItems();
         }
 
         [UnitTestAttribute(
@@ -579,7 +585,7 @@ namespace RoboClerk.Tests.Server
             var controls = new Table(new TableRow(new TableCell(
                 CreateControl("Config:ConfigurationValue(key=SoftwareName)", "Name", 1),
                 CreateControl("Config:ConfigurationValue(key=SoftwareVersion)", "Version", 2))));
-            mockSharePointProvider.ReadAllBytes(Arg.Any<string>()).Returns(CreateValidDocx(controls));
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(CreateValidDocx(controls));
             var request = CreateLoadRequest() with { ProjectIdentifier = "redmine-offline" };
 
             var failed = await projectManager.LoadProjectAsync(request);
@@ -644,7 +650,7 @@ namespace RoboClerk.Tests.Server
             var retry = await projectManager.RefreshProjectDataSourcesAsync(projectId);
             Assert.That(retry.Success, Is.True, retry.Error);
             recovered.Received(1).InitializePlugin(Arg.Any<IConfiguration>());
-            recovered.Received(2).RefreshItems();
+            recovered.Received(1).RefreshItems();
             mockSharePointProvider.DidNotReceive().ReadAllText(Arg.Any<string>());
         }
 
@@ -749,7 +755,7 @@ namespace RoboClerk.Tests.Server
             var request = CreateTagRequest();
             var initial = await projectManager.GetTagContentWithContentControlAsync(projectId, request);
             Assert.That(initial.Success, Is.True, initial.Error);
-            mockSharePointProvider.ReadAllBytes(Arg.Any<string>()).Returns(_ => throw new IOException("Offline"));
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(_ => throw new IOException("Offline"));
 
             var result = await projectManager.RefreshDocumentAsync(projectId, "Doc1");
 
@@ -1117,7 +1123,7 @@ namespace RoboClerk.Tests.Server
         {
             var request = CreateLoadRequest() with { ProjectIdentifier = "retry-project" };
             SetupProjectConfiguration(projectConfigPath, GetValidProjectConfig());
-            mockSharePointProvider.ReadAllBytes(Arg.Any<string>())
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx")))
                 .Returns(_ => throw new IOException("Offline"), _ => CreateValidDocx());
 
             var failed = await projectManager.LoadProjectAsync(request);
@@ -1149,7 +1155,7 @@ namespace RoboClerk.Tests.Server
             mockSharePointProvider.DidNotReceive().ReadAllBytes(Arg.Any<string>());
 
             mockSharePointProvider.ReadAllText(Arg.Any<string>()).Returns(GetValidProjectConfig());
-            mockSharePointProvider.ReadAllBytes(Arg.Any<string>()).Returns(CreateValidDocx());
+            mockSharePointProvider.ReadAllBytes(Arg.Is<string>(path => path.EndsWith(".docx"))).Returns(CreateValidDocx());
             var retried = await projectManager.LoadProjectAsync(request);
 
             Assert.That(retried.Success, Is.True, retried.Error);

@@ -1,4 +1,5 @@
 using RoboClerk.Core;
+using RoboClerk.Core.Calculations;
 using RoboClerk.Core.DocxSupport;
 using RoboClerk.Server.Models;
 using System.Text;
@@ -6,16 +7,19 @@ using IConfiguration = RoboClerk.Core.Configuration.IConfiguration;
 
 namespace RoboClerk.Server.Services.Documents
 {
+    internal delegate Task<string?> RenderStandalone(RoboClerkContentControlTagRequest request,
+        string documentId, string? originalSource);
+
     /// <summary>Renders one real or virtual content control for the Word add-in.</summary>
     internal sealed class WordContentControlService(
         IConfiguration configuration, TemplateService templates, DocumentProcessingService documents,
-        DocumentContentControlManager controls, Lazy<TagRenderingService> renderer)
+        DocumentContentControlManager controls, RenderStandalone render)
     {
         private static readonly NLog.Logger logger = NLog.LogManager.GetCurrentClassLogger();
 
         public Dictionary<string, int> GetVirtualTagStatistics() => controls.GetVirtualTagStatistics();
 
-        public TagContentResult Render(RoboClerkContentControlTagRequest request)
+        public async Task<TagContentResult> RenderAsync(RoboClerkContentControlTagRequest request)
         {
             try
             {
@@ -34,21 +38,26 @@ namespace RoboClerk.Server.Services.Documents
                     return new TagContentResult { Success = false, Error = $"Failed to load document: {ex.Message}" };
                 }
 
-                var tag = document.RoboClerkTags.OfType<RoboClerkDocxTag>()
-                    .FirstOrDefault(candidate => candidate.ContentControlId == request.ContentControlId)
-                    ?? controls.GetOrCreateContentControl(config.RoboClerkID, request.ContentControlId,
+                var existing = document.RoboClerkTags.OfType<RoboClerkDocxTag>()
+                    .FirstOrDefault(candidate => candidate.ContentControlId == request.ContentControlId);
+                if (existing == null)
+                    controls.GetOrCreateContentControl(config.RoboClerkID, request.ContentControlId,
                         request.RoboClerkTag, configuration);
 
-                // Parameters edited in Word override both cached and template definitions.
-                tag.UpdateTagDefinition(request.RoboClerkTag);
-                renderer.Value.RenderControl(tag, config);
-                if (string.IsNullOrEmpty(tag.Contents))
+                var tag = new VirtualDocxTag(request.ContentControlId, request.RoboClerkTag,
+                    configuration, existing?.OriginalContents);
+                var dependency = TagDependencies.Describe(tag, configuration);
+                if (dependency.IsCount || dependency.IsMatrix)
+                    return new TagContentResult { Error = "This calculation requires a document snapshot. Refresh with the updated Word add-in." };
+
+                var content = await render(request, config.RoboClerkID, existing?.OriginalContents);
+                if (string.IsNullOrEmpty(content))
                     return new TagContentResult { Success = false, Error = "No content generated" };
 
                 return new TagContentResult
                 {
                     Success = true,
-                    Content = tag.Contents,
+                    Content = content,
                     UpdatedTag = PreserveKrokiSource(tag, request.RoboClerkTag)
                 };
             }
@@ -59,7 +68,7 @@ namespace RoboClerk.Server.Services.Documents
             }
         }
 
-        private static string? PreserveKrokiSource(RoboClerkDocxTag tag, string tagDefinition)
+        internal static string? PreserveKrokiSource(RoboClerkDocxTag tag, string tagDefinition)
         {
             if (tag.Source != DataSource.Web ||
                 !string.Equals(tag.ContentCreatorID, "KrokiDiagram", StringComparison.OrdinalIgnoreCase) ||

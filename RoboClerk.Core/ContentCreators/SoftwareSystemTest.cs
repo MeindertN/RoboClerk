@@ -9,6 +9,12 @@ namespace RoboClerk.ContentCreators
 {
     public class SoftwareSystemTest : MultiItemContentCreator
     {
+        public SoftwareSystemTest(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public SoftwareSystemTest(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration conf)
             : base(data, analysis, conf)
         {
@@ -219,52 +225,17 @@ namespace RoboClerk.ContentCreators
             }
             else
             {
-                var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
                 if (tag.HasParameter("BRIEF") && tag.GetParameterOrDefault("BRIEF").ToUpper() == "TRUE")
                 {
-                    var briefFileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_brief.{extension}";
-                    //this will print a brief list of all software system tests that Roboclerk knows about
                     dataShare.Items = items;
-                    ItemTemplateRenderer briefRenderer;
-                    if (ItemTemplateRenderer.ExistsInCache(briefFileIdentifier))
-                    {
-                        briefRenderer = ItemTemplateRenderer.FromCachedTemplate(briefFileIdentifier);
-                    }
-                    else
-                    {
-                        var briefFile = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_brief.{extension}");
-                        briefRenderer = ItemTemplateRenderer.FromString(briefFile, briefFileIdentifier);
-                    }
+                    var briefRenderer = GetItemTemplate("SoftwareSystemTest_brief");
                      
                     var result = briefRenderer.RenderItemTemplate(dataShare);
                     ProcessTraces(docTE, dataShare);
                     return result;
                 }               
-                // Setup automated test template with caching
-                var automatedFileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_automated.{extension}";
-                ItemTemplateRenderer rendererAutomated;
-                if (ItemTemplateRenderer.ExistsInCache(automatedFileIdentifier))
-                {
-                    rendererAutomated = ItemTemplateRenderer.FromCachedTemplate(automatedFileIdentifier);
-                }
-                else
-                {
-                    var automatedFile = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_automated.{extension}");
-                    rendererAutomated = ItemTemplateRenderer.FromString(automatedFile, automatedFileIdentifier);
-                }
-                
-                // Setup manual test template with caching
-                var manualFileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_manual.{extension}";
-                ItemTemplateRenderer rendererManual;
-                if (ItemTemplateRenderer.ExistsInCache(manualFileIdentifier))
-                {
-                    rendererManual = ItemTemplateRenderer.FromCachedTemplate(manualFileIdentifier);
-                }
-                else
-                {
-                    var manualFile = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/SoftwareSystemTest_manual.{extension}");
-                    rendererManual = ItemTemplateRenderer.FromString(manualFile, manualFileIdentifier);
-                }
+                ItemTemplateRenderer? rendererAutomated = null;
+                ItemTemplateRenderer? rendererManual = null;
                 
                 int count = items.Count;
                 int index = 0;
@@ -281,6 +252,7 @@ namespace RoboClerk.ContentCreators
                     {
                         try
                         {
+                            rendererAutomated ??= GetItemTemplate("SoftwareSystemTest_automated");
                             result = rendererAutomated.RenderItemTemplate(dataShare);
                         }
                         catch (CompilationErrorException e)
@@ -299,6 +271,7 @@ namespace RoboClerk.ContentCreators
                         }
                         try
                         {
+                            rendererManual ??= GetItemTemplate("SoftwareSystemTest_manual");
                             result = rendererManual.RenderItemTemplate(dataShare);
                         }
                         catch (CompilationErrorException e)

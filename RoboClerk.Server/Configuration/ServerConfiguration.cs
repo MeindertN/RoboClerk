@@ -38,6 +38,7 @@ namespace RoboClerk.Server.Configuration
     public class ApiSettings
     {
         public string BasePath { get; set; } = "";
+        public bool EnableDocumentRender { get; set; } = true;
         public bool EnableSwaggerInProduction { get; set; } = false;
         public string SwaggerRoutePrefix { get; set; } = "";
         

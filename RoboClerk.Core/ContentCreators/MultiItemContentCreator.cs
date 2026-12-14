@@ -244,7 +244,7 @@ namespace RoboClerk.ContentCreators
         /// </summary>
         private class NaturalSortComparer : IComparer<object>
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
                 if (x == null && y == null) return 0;
                 if (x == null) return -1;
@@ -272,37 +272,34 @@ namespace RoboClerk.ContentCreators
             }
         }
 
-        public override string GetContent(IRoboClerkTag tag, DocumentConfig doc)
+        private (TraceEntity Entity, List<LinkedItem> Items) SelectItems(IRoboClerkTag tag)
         {
             var te = analysis.GetTraceEntityForAnyProperty(tag.ContentCreatorID);
             if (te == null)
             {
                 throw new Exception($"Trace entity for content creator \"{tag.ContentCreatorID}\" is missing, this trace entity must be present for RoboClerk to function.");
             }
-            bool foundContent = false;
             var items = data.GetItems(te);
-            StringBuilder output = new StringBuilder();
-            PropertyInfo[] properties = Array.Empty<PropertyInfo>();
-            if (items.Count > 0)
+            var properties = items.FirstOrDefault()?.GetType().GetProperties() ?? [];
+            var cancellation = (analysis as Core.Calculations.CalculationTraceAnalysis)?.Cancellation ?? default;
+            return (te, items.FindAll(item =>
             {
-                properties = items[0].GetType().GetProperties();
-            }
-            List<LinkedItem> includedItems = new List<LinkedItem>();
-            int index = 0;
-            foreach (var item in items)
-            {
-                if (ShouldBeIncluded(tag, item, properties) && CheckUpdateDateTime(tag, item))
-                {
-                    foundContent = true;
-                    includedItems.Add(item);
-                }
-                index++;
-            }
+                cancellation.ThrowIfCancellationRequested();
+                return ShouldBeIncluded(tag, item, properties) && CheckUpdateDateTime(tag, item);
+            }));
+        }
 
-            // Apply sorting if requested
-            includedItems = SortItems(tag, includedItems);
+        internal void CountSelection(IRoboClerkTag tag, DocumentConfig doc)
+        {
+            var (entity, selected) = SelectItems(tag);
+            doc.AddEntityCount(entity, (uint)selected.Count);
+        }
 
-            doc.AddEntityCount(te,(uint)includedItems.Count); //keep track of how many entities we're adding to the document
+        public override string GetContent(IRoboClerkTag tag, DocumentConfig doc)
+        {
+            var (te, selected) = SelectItems(tag);
+            var includedItems = SortItems(tag, selected);
+            doc.AddEntityCount(te, (uint)includedItems.Count);
             string content = string.Empty;
             try
             {
@@ -313,7 +310,7 @@ namespace RoboClerk.ContentCreators
                 logger.Error($"An error occurred while rendering {te.Name} in {doc.DocumentTitle}.");
                 throw;
             }
-            if (!foundContent)
+            if (selected.Count == 0)
             {
                 content = $"Unable to find specified {te.Name}(s). Check if {te.Name}s are provided or if a valid {te.Name} identifier is specified.";
             }

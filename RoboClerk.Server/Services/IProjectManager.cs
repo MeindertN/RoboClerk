@@ -6,6 +6,8 @@ namespace RoboClerk.Server.Services
     public interface IProjectManager
     {
         Task<ProjectLoadResult> LoadProjectAsync(LoadProjectRequest request);
+        Task<DocumentRenderResult> RenderDocumentAsync(string projectId, DocumentRenderRequest request, CancellationToken cancellationToken);
+        Task<byte[]> GetTemplateFileContentAsync(string projectId, string fileName, string projectRevision, CancellationToken cancellationToken);
         Task<RefreshResult> RefreshDocumentAsync(string projectId, string documentId);
         Task<RefreshResult> RefreshProjectDataSourcesAsync(string projectId);
         Task<RefreshResult> RefreshProjectDocumentsAsync(string projectId, bool processTags);

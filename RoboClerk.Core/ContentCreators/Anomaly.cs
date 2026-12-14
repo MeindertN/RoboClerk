@@ -8,6 +8,12 @@ namespace RoboClerk.ContentCreators
 {
     public class Anomaly : MultiItemContentCreator
     {
+        public Anomaly(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config,
+            IItemTemplateResolver templates) : this(data, analysis, config)
+        {
+            ItemTemplates = templates;
+        }
+
         public Anomaly(IDataSources data, ITraceabilityAnalysis analysis, IConfiguration config)
             : base(data, analysis, config)
         {
@@ -85,20 +91,7 @@ namespace RoboClerk.ContentCreators
         {
             StringBuilder output = new StringBuilder();
             var dataShare = CreateScriptingBridge(tag, te);
-            var extension = (configuration.OutputFormat == "ASCIIDOC" ? "adoc" : "html");
-            var fileIdentifier = configuration.ProjectID + $"./ItemTemplates/{configuration.OutputFormat}/Anomaly.{extension}";
-            
-            // Check if compiled template already exists in cache
-            ItemTemplateRenderer renderer;
-            if (ItemTemplateRenderer.ExistsInCache(fileIdentifier))
-            {
-                renderer = ItemTemplateRenderer.FromCachedTemplate(fileIdentifier);
-            }
-            else
-            {
-                var file = data.GetTemplateFile($"./ItemTemplates/{configuration.OutputFormat}/Anomaly.{extension}");
-                renderer = ItemTemplateRenderer.FromString(file, fileIdentifier);
-            }
+            var renderer = GetItemTemplate("Anomaly");
             
             bool anomalyRendered = false;
             var itemsToRender = new List<LinkedItem>();
